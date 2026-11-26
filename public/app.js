@@ -325,12 +325,20 @@ function positionChartTooltip(el, chart, tooltip) {
       return;
     }
     btn.style.display = "";
-    // Segmented switch: both currencies shown, the active one highlighted.
+    // Segmented control: one button per currency, the active one is highlighted.
     const options = [baseCurrency, altCurrency].filter((c, i, a) => c && a.indexOf(c) === i);
     if (!options.includes(displayCurrency)) options.push(displayCurrency);
-    btn.innerHTML = options.map((c) => `<span class="cur-opt${c === displayCurrency ? " on" : ""}">${c}</span>`).join("");
-    btn.title = `Viewing in ${displayCurrency}. Click to switch.`;
-    btn.setAttribute("aria-label", `Display currency ${displayCurrency}. Click to switch.`);
+    const sig = options.join("|");
+    if (btn.dataset.sig !== sig) {
+      btn.dataset.sig = sig;
+      btn.innerHTML = options.map((c) => `<button type="button" class="cur-opt" data-cur="${c}">${c}</button>`).join("");
+    }
+    btn.querySelectorAll("[data-cur]").forEach((o) => {
+      const on = o.dataset.cur === displayCurrency;
+      o.classList.toggle("on", on);
+      o.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    btn.title = `Viewing in ${displayCurrency}`;
   }
 
   function toDisplayCurrency(valueInBase) {
@@ -2254,13 +2262,15 @@ function positionChartTooltip(el, chart, tooltip) {
   }
 
   //--- Currency Header Toggle Actions ---
-  document.getElementById("currency-toggle").addEventListener("click", () => {
-    if (displayCurrency === baseCurrency && altCurrency && altCurrency !== baseCurrency) {
-      displayCurrency = altCurrency;
-    } else {
-      displayCurrency = baseCurrency;
-    }
+  document.getElementById("currency-toggle").addEventListener("click", (ev) => {
+    const opt = ev.target.closest("[data-cur]");
+    if (!opt) return;
+    const next = opt.dataset.cur;
+    if (next === displayCurrency) return; // tapping the active option does nothing
+    displayCurrency = next;
     updateCurrencyToggleBtn();
+    const active = document.querySelector("#currency-toggle [data-cur].on");
+    if (active) active.focus();
     loadDashboard();
     cachedRateData = null;
     invalidateDashboardCache();
