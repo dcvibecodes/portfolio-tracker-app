@@ -325,9 +325,12 @@ function positionChartTooltip(el, chart, tooltip) {
       return;
     }
     btn.style.display = "";
-    const sym = getCurrencySymbol(displayCurrency);
-    btn.textContent = `${sym} ${displayCurrency}`;
+    // Segmented switch: both currencies shown, the active one highlighted.
+    const options = [baseCurrency, altCurrency].filter((c, i, a) => c && a.indexOf(c) === i);
+    if (!options.includes(displayCurrency)) options.push(displayCurrency);
+    btn.innerHTML = options.map((c) => `<span class="cur-opt${c === displayCurrency ? " on" : ""}">${c}</span>`).join("");
     btn.title = `Viewing in ${displayCurrency}. Click to switch.`;
+    btn.setAttribute("aria-label", `Display currency ${displayCurrency}. Click to switch.`);
   }
 
   function toDisplayCurrency(valueInBase) {
