@@ -8,7 +8,7 @@ const Database = require("better-sqlite3");
 const bcrypt = require("bcrypt");
 
 const app = express();
-const PORT = 3001;
+const PORT = Number(process.env.PORT) || 3001;
 
 // --- Rate Limiting (in-memory) ---
 const rateLimitMap = new Map(); // key -> { count, resetAt }
@@ -67,7 +67,7 @@ function rateLimitWindowed(map, key, max, windowMs) {
   return true;
 }
 
-const dataDir = path.join(__dirname, "data");
+const dataDir = process.env.DATA_DIR || path.join(__dirname, "data");
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
@@ -539,13 +539,88 @@ function asyncHandler(fn) {
 
 app.use(express.json());
 
+// --- Persistent session store (survives restarts and deploys) ---
+// Sessions are kept in the app database. Only a SHA-256 of the session id is stored,
+// so a copied database file cannot be used to hijack a login.
+class SqliteSessionStore extends session.Store {
+  constructor(database) {
+    super();
+    this.db = database;
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        sid_hash TEXT PRIMARY KEY,
+        sess TEXT NOT NULL,
+        expires INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
+    `);
+    this.purge();
+    this.timer = setInterval(() => this.purge(), 15 * 60 * 1000);
+    this.timer.unref();
+  }
+  static key(sid) { return crypto.createHash("sha256").update(String(sid)).digest("hex"); }
+  static expiry(sess) {
+    const e = sess && sess.cookie && sess.cookie.expires ? new Date(sess.cookie.expires).getTime() : NaN;
+    return Number.isFinite(e) ? e : Date.now() + 7 * 24 * 60 * 60 * 1000;
+  }
+  purge() {
+    try { this.db.prepare("DELETE FROM sessions WHERE expires < ?").run(Date.now()); } catch (e) { console.error("session purge:", e.message); }
+  }
+  get(sid, cb) {
+    try {
+      const row = this.db.prepare("SELECT sess, expires FROM sessions WHERE sid_hash = ?").get(SqliteSessionStore.key(sid));
+      if (!row) return cb(null, null);
+      if (row.expires < Date.now()) { this.destroy(sid, () => cb(null, null)); return; }
+      cb(null, JSON.parse(row.sess));
+    } catch (e) { cb(e); }
+  }
+  set(sid, sess, cb) {
+    try {
+      this.db.prepare("INSERT OR REPLACE INTO sessions (sid_hash, sess, expires) VALUES (?, ?, ?)")
+        .run(SqliteSessionStore.key(sid), JSON.stringify(sess), SqliteSessionStore.expiry(sess));
+      if (cb) cb(null);
+    } catch (e) { if (cb) cb(e); }
+  }
+  touch(sid, sess, cb) {
+    try {
+      this.db.prepare("UPDATE sessions SET expires = ? WHERE sid_hash = ?").run(SqliteSessionStore.expiry(sess), SqliteSessionStore.key(sid));
+      if (cb) cb(null);
+    } catch (e) { if (cb) cb(e); }
+  }
+  destroy(sid, cb) {
+    try {
+      this.db.prepare("DELETE FROM sessions WHERE sid_hash = ?").run(SqliteSessionStore.key(sid));
+      if (cb) cb(null);
+    } catch (e) { if (cb) cb(e); }
+  }
+}
+
+// Optional reverse-proxy settings, off unless set in the environment:
+//   TRUST_PROXY=1        trust one proxy hop (nginx) so req.ip is the real client address
+//   COOKIE_SECURE=auto   mark the session cookie Secure when the request arrived over HTTPS
+//                        (needs TRUST_PROXY and nginx sending X-Forwarded-Proto); "true" forces it
+if (process.env.TRUST_PROXY) {
+  const tp = process.env.TRUST_PROXY;
+  app.set("trust proxy", /^\d+$/.test(tp) ? Number(tp) : tp === "true" ? true : tp);
+}
+const cookieSecure = process.env.COOKIE_SECURE === "auto" ? "auto" : process.env.COOKIE_SECURE === "true";
+
 // Session Setup
 app.use(session({
+  store: new SqliteSessionStore(db),
   secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
-  cookie: { httpOnly: true, secure: false, sameSite: "strict", maxAge: 7 * 24 * 60 * 60 * 1000 }
+  cookie: { httpOnly: true, secure: cookieSecure, sameSite: "strict", maxAge: 7 * 24 * 60 * 60 * 1000 }
 }));
+
+// Indexes for the lookups that run per asset or per ticker (safe to re-run).
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_holdings_name ON holdings(name);
+  CREATE INDEX IF NOT EXISTS idx_holdings_ticker ON holdings(ticker);
+  CREATE INDEX IF NOT EXISTS idx_holdings_date ON holdings(date);
+`);
+
 
 // --- Personal access tokens (Bearer auth for external agents) ---
 function hashToken(raw) {
@@ -1583,7 +1658,9 @@ app.post("/api/holdings/:id/copy", (req, res) => {
   const existing = db.prepare("SELECT * FROM holdings WHERE id = ?").get(id);
   if (!existing) return res.status(404).json({ error: "Not found." });
 
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  // Prefer the browser's local date (the server runs in UTC); fall back to the server date.
+  const clientDate = req.body && typeof req.body.date === "string" ? req.body.date : "";
+  const today = isValidDate(clientDate) ? clientDate : new Date().toISOString().slice(0, 10); // YYYY-MM-DD
 
   const result = db.prepare(`
     INSERT INTO holdings (date, name, asset_class, asset_type, broker, txn_type, buy_price, quantity, invested_amount, currency, notes, ticker, invested_base)
