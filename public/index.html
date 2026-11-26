@@ -24,30 +24,18 @@
     (function(){var s=localStorage.getItem('theme-preference');if(s==='dark')document.documentElement.setAttribute('data-theme','dark');else if(s==='light')document.documentElement.setAttribute('data-theme','light');else if(window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches)document.documentElement.setAttribute('data-theme','dark');else document.documentElement.setAttribute('data-theme','light');var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute('content',document.documentElement.getAttribute('data-theme')==='dark'?'#000000':'#f5efe6');})();
   </script>
   <link rel="stylesheet" href="/style.css" />
-  <style>
-    /* Title bar removed: the display-currency switch and refresh sit in a slim strip. */
-    .top-strip { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding: 8px 12px 2px; }
-    .top-strip .currency-toggle-btn { display: inline-flex; align-items: center; padding: 2px; border-radius: 8px; background: var(--accent-dim); }
-    .top-strip .cur-opt { padding: 4px 11px; border: none; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 0.72rem; font-weight: 700; line-height: 1.2; cursor: pointer; }
-    .top-strip .cur-opt.on { background: var(--accent); color: var(--surface); cursor: default; }
-    .top-strip .cur-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  </style>
   <!-- Chart.js loaded at end of body with pinned version and SRI -->
 </head>
 <body>
-  <div class="top-strip" id="top-strip">
-    <div id="currency-toggle" class="currency-toggle-btn" role="group" aria-label="Display currency" title="Display currency"></div>
-    <button id="refresh-prices-btn" class="header-icon-btn" title="Refresh all prices">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6"/><path d="M2.5 22v-6h6"/><path d="M2 11.5a10 10 0 0 1 18.8-4.3L21.5 8"/><path d="M22 12.5a10 10 0 0 1-18.8 4.3L2.5 16"/></svg>
-    </button>
-  </div>
+  <div class="mobile-actions" id="mobile-actions"></div>
 
   <div id="pull-refresh" class="pull-refresh" aria-hidden="true">
     <svg class="pull-refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6"/><path d="M2.5 22v-6h6"/><path d="M2 11.5a10 10 0 0 1 18.8-4.3L21.5 8"/><path d="M22 12.5a10 10 0 0 1-18.8 4.3L2.5 16"/></svg>
     <span id="pull-refresh-label">Pull to refresh</span>
   </div>
 
-  <nav class="bottom-nav" role="tablist" aria-label="Main navigation">
+  <nav class="bottom-nav" id="tab-nav" aria-label="Main navigation">
+    <div class="nav-tabs" role="tablist" aria-label="Sections">
     <button class="bottom-nav-btn active" data-tab="dashboard" role="tab" aria-selected="true" aria-controls="tab-dashboard">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
       <span>Dashboard</span>
@@ -68,6 +56,13 @@
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       <span>Settings</span>
     </button>
+    </div>
+    <div class="nav-actions" id="nav-actions">
+      <div id="currency-toggle" class="currency-toggle-btn" role="group" aria-label="Display currency" title="Display currency"></div>
+      <button id="refresh-prices-btn" class="header-icon-btn" title="Refresh all prices">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6"/><path d="M2.5 22v-6h6"/><path d="M2 11.5a10 10 0 0 1 18.8-4.3L21.5 8"/><path d="M22 12.5a10 10 0 0 1-18.8 4.3L2.5 16"/></svg>
+      </button>
+    </div>
   </nav>
 
   <main class="container" id="main-container">

@@ -121,6 +121,42 @@ button, a, input, select, textarea, [tabindex] {
 }
 .currency-toggle-btn:hover { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
 
+/* Desktop: display controls sit at the far right of the tab pill; tabs stay centered. */
+.nav-tabs { display: contents; }
+.nav-actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.nav-actions .currency-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--accent-dim);
+  border: none;
+}
+.nav-actions .currency-toggle-btn:hover { border-color: transparent; }
+.nav-actions .cur-opt {
+  padding: 4px 11px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.nav-actions .cur-opt.on { background: var(--accent); color: var(--surface); cursor: default; }
+.nav-actions .cur-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.mobile-actions { display: none; }
+
 /* ── Navigation ── */
 .bottom-nav {
   display: flex;
@@ -1005,6 +1041,20 @@ body { overflow-x: clip; }
     background: var(--surface);
   }
   [data-theme="dark"] .bottom-nav { background: #000000; }
+
+  /* Phones: the same display controls move to a small top-right row above the content. */
+  .mobile-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 8px 0;
+  }
+  .nav-actions {
+    position: static;
+    transform: none;
+  }
+
   .bottom-nav-btn {
     flex-direction: column;
     gap: 2px;

@@ -1,4 +1,4 @@
-const CACHE_NAME = "invest-more-v13";
+const CACHE_NAME = "invest-more-v14";
 const STATIC_ASSETS = [
   "/",
   "/style.css",

@@ -348,6 +348,17 @@ function positionChartTooltip(el, chart, tooltip) {
     btn.title = `Viewing in ${displayCurrency}`;
   }
 
+  // Desktop keeps the currency switch and refresh inside the tab pill; phones move
+  // the same nodes to a small top-right row so the bottom nav keeps its five tabs.
+  function placeDisplayControls() {
+    const actions = document.getElementById("nav-actions");
+    const nav = document.getElementById("tab-nav");
+    const mobile = document.getElementById("mobile-actions");
+    if (!actions || !nav || !mobile) return;
+    const target = window.matchMedia("(max-width: 768px)").matches ? mobile : nav;
+    if (actions.parentElement !== target) target.appendChild(actions);
+  }
+
   function toDisplayCurrency(valueInBase) {
     if (!currencyConfigured) return valueInBase;
     if (displayCurrency === baseCurrency) return valueInBase;
@@ -3306,6 +3317,8 @@ function positionChartTooltip(el, chart, tooltip) {
 
   //--- App Initialization Routines ---
   async function initApp() {
+    placeDisplayControls();
+    window.addEventListener("resize", placeDisplayControls);
     // Load dropdowns and currency config (DB reads - fast) in parallel
     const [, ] = await Promise.all([
       loadDropdowns(),
