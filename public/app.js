@@ -318,6 +318,13 @@ function positionChartTooltip(el, chart, tooltip) {
     }
   }
 
+  // Local calendar date (YYYY-MM-DD). toISOString() returns the UTC date, which is
+  // yesterday for the first hours after midnight in India (UTC+5:30) or Vietnam (UTC+7).
+  function localDateStr(d) {
+    d = d || new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
   function updateCurrencyToggleBtn() {
     const btn = document.getElementById("currency-toggle");
     if (!currencyConfigured) {
@@ -2077,7 +2084,7 @@ function positionChartTooltip(el, chart, tooltip) {
       showMsg(document.getElementById("add-msg"), "Transaction added", "success");
       if (txnType === "buy" && !ticker) { toast("Tip: Add a ticker in Settings → Ticker Mapping for live price updates", "info"); }
       document.getElementById("add-form").reset();
-      document.getElementById("add-date").value = new Date().toISOString().slice(0, 10);
+      document.getElementById("add-date").value = localDateStr();
       if (currencyConfigured) document.getElementById("add-currency").value = baseCurrency;
       document.getElementById("add-invested-base-label").style.display = "none";
       cachedRateData = null; // Invalidate cached rate
@@ -2090,7 +2097,7 @@ function positionChartTooltip(el, chart, tooltip) {
 
   document.getElementById("add-form-clear").addEventListener("click", () => {
     document.getElementById("add-form").reset();
-    document.getElementById("add-date").value = new Date().toISOString().slice(0, 10);
+    document.getElementById("add-date").value = localDateStr();
     if (currencyConfigured) document.getElementById("add-currency").value = baseCurrency;
     document.getElementById("add-invested-base-label").style.display = "none";
     document.getElementById("add-msg").textContent = "";
@@ -2150,7 +2157,7 @@ function positionChartTooltip(el, chart, tooltip) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `portfolio-holdings-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `portfolio-holdings-${localDateStr()}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -2254,7 +2261,7 @@ function positionChartTooltip(el, chart, tooltip) {
   async function copyHolding(id) {
     if (!await showConfirm("Copy Transaction?", "This will create a duplicate of this transaction with today's date. All other details (name, price, quantity, etc.) will remain the same.")) return;
     try {
-      await apiFetch(`/api/holdings/${id}/copy`, { method: "POST", headers: { "Content-Type": "application/json" } });
+      await apiFetch(`/api/holdings/${id}/copy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ date: localDateStr() }) });
       toast("Transaction copied", "success");
       invalidateDashboardCache();
       loadHoldings();
@@ -3154,7 +3161,7 @@ function positionChartTooltip(el, chart, tooltip) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `portfolio-lots-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `portfolio-lots-${localDateStr()}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -3330,7 +3337,7 @@ function positionChartTooltip(el, chart, tooltip) {
       fxIcon.addEventListener("click", function(e) { e.stopPropagation(); const tooltip = this.nextElementSibling; if (tooltip) tooltip.classList.toggle("pivot-fx-tooltip-visible"); });
     }
     document.addEventListener("click", () => { const tooltip = document.querySelector(".pivot-fx-tooltip-visible"); if (tooltip) tooltip.classList.remove("pivot-fx-tooltip-visible"); });
-    document.getElementById("add-date").value = new Date().toISOString().slice(0, 10); // fix #2.5: use .value not .valueAsDate
+    document.getElementById("add-date").value = localDateStr(); // fix #2.5: use .value not .valueAsDate
   }
 
   initApp();
