@@ -2735,7 +2735,7 @@ app.use((err, req, res, next) => {
 process.on("SIGINT", () => { db.close(); process.exit(0); });
 process.on("SIGTERM", () => { db.close(); process.exit(0); });
 
-app.listen(PORT, () => {
+app.listen(PORT, '127.0.0.1', () => {
   console.log(`Invest More running at http://localhost:${PORT}`);
   console.log(`Database: ${dbPath}`);
 });
