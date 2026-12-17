@@ -62,6 +62,19 @@ class Client {
     this.csrf = r.json.token || r.json.csrfToken;
     return this;
   }
+  async refreshCsrf() {
+    const r = await this.req("GET", "/api/csrf-token");
+    this.csrf = r.json.token || r.json.csrfToken;
+    return this;
+  }
+}
+
+async function setupAccount(client, username = "owner", password = "correct horse battery") {
+  await client.init();
+  const r = await client.req("POST", "/api/setup", { username, password, confirm: password });
+  assert.equal(r.status, 200, r.text);
+  await client.refreshCsrf();
+  return r.json.recoveryCode;
 }
 
 let nextPort = 3600 + Math.floor(Math.random() * 400);
@@ -79,6 +92,7 @@ test("add holdings, list them, summary totals invested", async () => {
   const srv = await startServer({ dataDir: tmpDir(), port: p });
   try {
     const c = await new Client(p).init();
+    await setupAccount(c);
     assert.ok((await c.req("POST", "/api/holdings", holding())).json.id);
     assert.ok((await c.req("POST", "/api/holdings", holding({ date: "2026-02-05", buy_price: 110, invested_amount: 1100 }))).json.id);
     const list = (await c.req("GET", "/api/holdings")).json;
@@ -94,6 +108,7 @@ test("copy a holding uses the date the browser sends, and falls back for a bad d
   const srv = await startServer({ dataDir: tmpDir(), port: p });
   try {
     const c = await new Client(p).init();
+    await setupAccount(c);
     const { id } = (await c.req("POST", "/api/holdings", holding())).json;
     const a = (await c.req("POST", `/api/holdings/${id}/copy`, { date: "2031-02-03" })).json;
     assert.equal((await c.req("GET", `/api/holdings/${a.id}`)).json.date, "2031-02-03");
@@ -108,11 +123,13 @@ test("JSON backup export imports back into a fresh database", async () => {
   const s2 = await startServer({ dataDir: tmpDir(), port: p2 });
   try {
     const a = await new Client(p1).init();
+    await setupAccount(a);
     await a.req("POST", "/api/holdings", holding());
     await a.req("POST", "/api/holdings", holding({ name: "Fund B", date: "2026-03-01" }));
     const backup = (await a.req("GET", "/api/export")).json;
     assert.equal(backup.holdings.length, 2);
     const b = await new Client(p2).init();
+    await setupAccount(b);
     const r = await b.req("POST", "/api/import", backup);
     assert.equal(r.status, 200);
     const names = (await b.req("GET", "/api/holdings")).json.map((h) => h.name).sort();
@@ -125,20 +142,20 @@ test("currency setting saves", async () => {
   const srv = await startServer({ dataDir: tmpDir(), port: p });
   try {
     const c = await new Client(p).init();
+    await setupAccount(c);
     const r = await c.req("PUT", "/api/settings/currency", { currency: "INR", rate_display: "USD" });
     assert.equal(r.status, 200);
     assert.equal(r.json.default_currency, "INR");
   } finally { await stopServer(srv); }
 });
 
-test("PIN login survives a server restart", async () => {
+test("account login survives a server restart", async () => {
   const p = port();
   const dir = tmpDir();
   let srv = await startServer({ dataDir: dir, port: p });
   try {
     const c = await new Client(p).init();
-    assert.equal((await c.req("POST", "/api/lock/setup", { pin: "135790" })).status, 200);
-    assert.equal((await c.req("POST", "/api/lock/unlock", { pin: "135790" })).status, 200);
+    await setupAccount(c);
     assert.equal((await c.req("GET", "/api/holdings")).status, 200);
     await stopServer(srv);
     srv = await startServer({ dataDir: dir, port: p });
@@ -148,19 +165,19 @@ test("PIN login survives a server restart", async () => {
   } finally { await stopServer(srv); }
 });
 
-test("failed PIN attempts are counted per client when TRUST_PROXY=1", async () => {
+test("failed login attempts are counted per client when TRUST_PROXY=1", async () => {
   const p = port();
   const dir = tmpDir();
   const srv = await startServer({ dataDir: dir, port: p, env: { TRUST_PROXY: "1" } });
   try {
     const setup = await new Client(p, { "X-Forwarded-For": "10.0.0.1" }).init();
-    await setup.req("POST", "/api/lock/setup", { pin: "135790" });
-    const attacker = await new Client(p, { "X-Forwarded-For": "10.0.0.2" }).init();
+    await setupAccount(setup);
+    const attacker = new Client(p, { "X-Forwarded-For": "10.0.0.2" });
     let blocked = false;
-    for (let i = 0; i < 30 && !blocked; i++) blocked = (await attacker.req("POST", "/api/lock/unlock", { pin: "000000" })).status === 429;
+    for (let i = 0; i < 30 && !blocked; i++) blocked = (await attacker.req("POST", "/api/login", { username: "owner", password: "wrong password" })).status === 429;
     assert.ok(blocked, "attacker is rate limited");
-    const owner = await new Client(p, { "X-Forwarded-For": "10.0.0.3" }).init();
-    assert.equal((await owner.req("POST", "/api/lock/unlock", { pin: "135790" })).status, 200, "other client unaffected");
+    const owner = new Client(p, { "X-Forwarded-For": "10.0.0.3" });
+    assert.equal((await owner.req("POST", "/api/login", { username: "owner", password: "correct horse battery" })).status, 200, "other client unaffected");
   } finally { await stopServer(srv); }
 });
 

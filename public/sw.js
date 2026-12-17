@@ -1,6 +1,5 @@
-const CACHE_NAME = "invest-more-v15";
+const CACHE_NAME = "invest-more-v16";
 const STATIC_ASSETS = [
-  "/",
   "/style.css",
   "/app.js",
   "/favicon.svg",
@@ -36,13 +35,14 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// Fetch: network-first for API, cache-first for static assets
+// Fetch: network-only for API, network-first for static assets
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
-  // API requests: network-first, never cached. Requests carrying an
-  // Authorization header (personal access tokens) and any /api/tokens*
-  // response must NEVER touch the cache.
+  // All API traffic — including /api/session, setup/login/migrate/recovery,
+  // account/password changes and /api/tokens* — is network-only and never
+  // cached. Requests carrying an Authorization header (personal access
+  // tokens) must never touch the cache either.
   if (url.pathname.startsWith("/api/")) {
     event.respondWith(
       fetch(event.request).catch(() => {
@@ -56,27 +56,31 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Static assets: network-first. Never cache requests carrying an
-  // Authorization header (bearer tokens must stay out of the cache).
+  // Authorization header, and never cache the rendered sign-in/setup/
+  // migration page (served with X-Auth-Page / no-store).
   if (event.request.headers.has("authorization")) {
     event.respondWith(fetch(event.request).catch(() => caches.match(event.request)));
     return;
   }
-event.respondWith(
-  fetch(event.request)
-    .then((response) => {
-      if (
-        response.ok &&
-        event.request.method === "GET" &&
-        url.origin === self.location.origin
-      ) {
-        const clone = response.clone();
-        caches.open(CACHE_NAME).then((cache) =>
-          cache.put(event.request, clone)
-        );
-      }
+  event.respondWith(
+    fetch(event.request)
+      .then((response) => {
+        const cacheControl = response.headers.get("Cache-Control") || "";
+        const isAuthPage = !!response.headers.get("X-Auth-Page") || cacheControl.includes("no-store");
+        if (
+          response.ok &&
+          event.request.method === "GET" &&
+          url.origin === self.location.origin &&
+          !isAuthPage
+        ) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) =>
+            cache.put(event.request, clone)
+          );
+        }
 
-      return response;
-    })
-    .catch(() => caches.match(event.request))
-);
+        return response;
+      })
+      .catch(() => caches.match(event.request))
+  );
 });

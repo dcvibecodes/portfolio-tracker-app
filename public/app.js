@@ -2508,7 +2508,7 @@ function positionChartTooltip(el, chart, tooltip) {
       renderSettingsList("settings-types-list", types, "asset-types");
       renderSettingsList("settings-brokers-list", brokersData, "brokers");
       renderTickersList(tickers);
-      loadLockSettings();
+      loadAccountSettings();
       loadTokens();
     } catch(e) { toast("Failed to load settings", "error"); }
   }
@@ -2578,7 +2578,7 @@ function positionChartTooltip(el, chart, tooltip) {
         });
       });
     } catch (e) {
-      renderEmpty("Token management needs the app lock set up first.");
+      renderEmpty("Token management needs an account set up first.");
     }
   }
 
@@ -3218,47 +3218,158 @@ function positionChartTooltip(el, chart, tooltip) {
   });
   document.getElementById("rename-modal-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); document.getElementById("rename-modal-save").click(); } });
 
-  //--- Security Pin Lock Utilities ---
-  async function loadLockSettings() {
-    try {
-      const { locked } = await apiFetch("/api/lock/config");
-      document.getElementById("lock-setup-section").style.display = locked ? "none" : "block";
-      document.getElementById("lock-disable-section").style.display = locked ? "block" : "none";
-      document.getElementById("lock-recovery-alert-section").style.display = "none";
-      document.getElementById("settings-pin").value = "";
-      document.getElementById("settings-pin-confirm").value = "";
-      document.getElementById("settings-lock-message").textContent = "";
-      document.getElementById("settings-lock-message").className = "form-msg";
-    } catch(e) {}
+  // ===== ACCOUNT SETTINGS =====
+  async function accountRequest(url, options) {
+    options = options || {};
+    const headers = Object.assign({}, options.headers || {});
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    if (csrfToken && options.method && ["POST", "PUT", "PATCH", "DELETE"].includes(options.method.toUpperCase())) {
+      headers["X-CSRF-Token"] = csrfToken;
+    }
+    const res = await fetch(url, Object.assign({}, options, { headers }));
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) throw new Error(data.error || "Request failed.");
+    return data;
   }
-
-  document.getElementById("settings-lock-enable").addEventListener("click", async () => {
-    const pin = document.getElementById("settings-pin").value; const confirmPin = document.getElementById("settings-pin-confirm").value;
-    const msg = document.getElementById("settings-lock-message");
-    if (pin.length !== 6 || !/^\d{6}$/.test(pin)) { msg.textContent = "PIN must be exactly 6 digits."; msg.className = "form-msg error"; return; }
-    if (pin !== confirmPin) { msg.textContent = "PINs do not match."; msg.className = "form-msg error"; return; }
-
+  function accountMsg(id, text, type) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text || "";
+    el.className = "form-msg" + (type ? " " + type : "");
+  }
+  async function loadAccountSettings() {
+    ["account-username-message", "account-password-message", "account-recovery-message", "account-signout-message"].forEach((id) => accountMsg(id, "", ""));
+    ["account-username-password", "account-current-password", "account-new-password", "account-confirm-password", "account-recovery-password"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = "";
+    });
+    const resultEl = document.getElementById("account-recovery-result");
+    if (resultEl) resultEl.style.display = "none";
+    const codeEl = document.getElementById("account-recovery-code");
+    if (codeEl) codeEl.textContent = "";
     try {
-      const data = await apiFetch("/api/lock/setup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
-      document.getElementById("lock-setup-section").style.display = "none";
-      const alertSection = document.getElementById("lock-recovery-alert-section");
-      alertSection.innerHTML = `<div class="recovery-alert"><div class="recovery-alert-header">✓ Lock enabled successfully</div><div class="recovery-alert-body"><p>Your recovery code:</p><code class="recovery-code">${data.recoveryCode}</code><p class="recovery-warning"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:2px;"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg> Save this code now. This is the only time it will be shown. If you forget your PIN and don't have this code, you will permanently lose access to the app.</p><p class="recovery-tips">Tips: Save it in your notes app, email it to yourself, or store it in your password manager.</p></div></div>`;
-      alertSection.style.display = "block"; document.getElementById("lock-disable-section").style.display = "block";
-      document.getElementById("settings-disable-pin").value = "";
-      document.getElementById("settings-disable-message").textContent = "";
-      document.getElementById("settings-disable-message").className = "form-msg";
-    } catch(e) { msg.textContent = e.message || "Failed"; msg.className = "form-msg error"; }
-  });
+      const res = await fetch("/api/session");
+      if (!res.ok) return;
+      const data = await res.json();
+      const usernameEl = document.getElementById("account-username");
+      if (usernameEl) usernameEl.textContent = data.username || "—";
+      const needsMigration = !!data.needsMigration && !data.username;
+      const note = document.getElementById("account-migration-note");
+      if (note) note.style.display = needsMigration ? "block" : "none";
+      ["account-username-form", "account-password-form", "account-recovery-form"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = needsMigration ? "none" : "";
+      });
+      const newUser = document.getElementById("account-new-username");
+      if (newUser) newUser.value = needsMigration ? "" : (data.username || "");
+    } catch (e) {}
+  }
+  (function bindAccountSettings() {
+    const usernameForm = document.getElementById("account-username-form");
+    if (usernameForm) usernameForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      accountMsg("account-username-message", "", "");
+      try {
+        const data = await accountRequest("/api/account/username", {
+          method: "POST",
+          body: JSON.stringify({
+            username: document.getElementById("account-new-username").value,
+            currentPassword: document.getElementById("account-username-password").value
+          })
+        });
+        const usernameEl = document.getElementById("account-username");
+        if (usernameEl) usernameEl.textContent = data.username || "—";
+        document.getElementById("account-username-password").value = "";
+        const newUser = document.getElementById("account-new-username");
+        if (newUser) newUser.value = data.username || newUser.value;
+        accountMsg("account-username-message", "Username updated.", "success");
+      } catch (err) {
+        accountMsg("account-username-message", err.message || "Failed to update username.", "error");
+      }
+    });
 
-  document.getElementById("settings-lock-disable").addEventListener("click", async () => {
-    const pin = document.getElementById("settings-disable-pin").value; const msg = document.getElementById("settings-disable-message");
-    try {
-      await apiFetch("/api/lock/disable", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
-      msg.textContent = "Lock disabled."; msg.className = "form-msg success"; document.getElementById("settings-disable-pin").value = ""; loadLockSettings();
-    } catch(e) { msg.textContent = e.message || "Incorrect PIN"; msg.className = "form-msg error"; }
-  });
+    const passwordForm = document.getElementById("account-password-form");
+    if (passwordForm) passwordForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      accountMsg("account-password-message", "", "");
+      const currentEl = document.getElementById("account-current-password");
+      const newEl = document.getElementById("account-new-password");
+      const confirmEl = document.getElementById("account-confirm-password");
+      try {
+        await accountRequest("/api/password", {
+          method: "POST",
+          body: JSON.stringify({
+            current_password: currentEl.value,
+            new_password: newEl.value,
+            confirm_password: confirmEl.value
+          })
+        });
+        currentEl.value = "";
+        newEl.value = "";
+        confirmEl.value = "";
+        accountMsg("account-password-message", "Password changed. Other devices were signed out.", "success");
+      } catch (err) {
+        accountMsg("account-password-message", err.message || "Failed to change password.", "error");
+      }
+    });
 
-  document.querySelectorAll('#settings-pin, #settings-pin-confirm, #settings-disable-pin').forEach(input => { input.addEventListener("input", () => { input.value = input.value.replace(/\D/g, ""); }); });
+    const recoveryForm = document.getElementById("account-recovery-form");
+    if (recoveryForm) recoveryForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      accountMsg("account-recovery-message", "", "");
+      const resultEl = document.getElementById("account-recovery-result");
+      if (resultEl) resultEl.style.display = "none";
+      const pwEl = document.getElementById("account-recovery-password");
+      try {
+        const data = await accountRequest("/api/account/recovery-code", {
+          method: "POST",
+          body: JSON.stringify({ currentPassword: pwEl.value })
+        });
+        const codeEl = document.getElementById("account-recovery-code");
+        if (codeEl) codeEl.textContent = data.recoveryCode || "";
+        if (resultEl) resultEl.style.display = "block";
+        pwEl.value = "";
+        accountMsg("account-recovery-message", "New recovery code generated. Save it now — it won't be shown again.", "success");
+      } catch (err) {
+        accountMsg("account-recovery-message", err.message || "Failed to generate recovery code.", "error");
+      }
+    });
+
+    const copyBtn = document.getElementById("account-recovery-copy");
+    if (copyBtn) copyBtn.addEventListener("click", async () => {
+      const codeEl = document.getElementById("account-recovery-code");
+      if (!codeEl) return;
+      const code = codeEl.textContent || "";
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(code);
+        } else {
+          const range = document.createRange();
+          range.selectNodeContents(codeEl);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          document.execCommand("copy");
+        }
+        copyBtn.textContent = "Copied";
+        setTimeout(() => { copyBtn.textContent = "Copy code"; }, 1500);
+      } catch (e) {
+        copyBtn.textContent = "Select and copy";
+      }
+    });
+
+    const signoutBtn = document.getElementById("account-signout-btn");
+    if (signoutBtn) signoutBtn.addEventListener("click", async () => {
+      accountMsg("account-signout-message", "", "");
+      try {
+        await accountRequest("/api/logout", { method: "POST" });
+        window.location.reload();
+      } catch (err) {
+        accountMsg("account-signout-message", err.message || "Failed to sign out.", "error");
+      }
+    });
+  })();
 
   //--- API Tokens UI wiring ---
   const selectTokenText = () => {
@@ -3310,11 +3421,6 @@ function positionChartTooltip(el, chart, tooltip) {
       } catch (e) { selectTokenText(); toast("Copy it manually — shown only once", "info"); }
     });
   }
-  document.getElementById("settings-pin-confirm").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); document.getElementById("settings-lock-enable").click(); } });
-  document.getElementById("settings-disable-pin").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); document.getElementById("settings-lock-disable").click(); } });
-
-
-
   //--- App Initialization Routines ---
   async function initApp() {
     placeDisplayControls();
@@ -3354,7 +3460,7 @@ function positionChartTooltip(el, chart, tooltip) {
   }
 
   initApp();
-  loadLockSettings();
+  loadAccountSettings();
 
 
   

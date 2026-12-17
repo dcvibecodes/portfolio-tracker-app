@@ -643,6 +643,16 @@ span.negative { color: var(--red); font-weight: 600; }
 .recovery-warning { font-weight: 600; color: var(--orange) !important; }
 .recovery-tips { font-size: 0.66rem !important; color: var(--text-faint) !important; margin-bottom: 0 !important; }
 
+.account-form { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+.account-subhead { font-family: inherit; font-size: 0.78rem; font-weight: 600; color: var(--text); margin: 0 0 8px; }
+.account-field-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.account-field-row label { flex: 1 1 160px; display: flex; flex-direction: column; gap: 3px; font-size: 0.7rem; color: var(--text-secondary); }
+.account-field-row input { padding: 7px 10px; border: 1px solid var(--border); border-radius: 5px; font-size: 0.8rem; background: var(--elevated); color: var(--text); min-height: 34px; font-family: inherit; box-shadow: var(--shadow-item); box-sizing: border-box; width: 100%; }
+.account-hint { font-size: 0.68rem; color: var(--text-faint); margin: 0 0 8px; }
+.account-note { margin-bottom: 10px; }
+.account-recovery-actions { margin: 0 0 10px; }
+.account-signout-row { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-subtle); }
+
 /* ── Pull to Refresh (touch phones) ──
    Desktop/web keeps the header refresh icon. Touch devices in the mobile
    layout pull down at the top of the page instead. */

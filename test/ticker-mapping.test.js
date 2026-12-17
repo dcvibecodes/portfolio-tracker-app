@@ -106,6 +106,11 @@ class Client {
     this.csrf = r.json.token || r.json.csrfToken;
     return this;
   }
+  async refreshCsrf() {
+    const r = await this.req("GET", "/api/csrf-token");
+    this.csrf = r.json.token || r.json.csrfToken;
+    return this;
+  }
 }
 
 async function tokenReq(port, token, method, url, body, key) {
@@ -125,8 +130,9 @@ async function tokenReq(port, token, method, url, body, key) {
 
 async function setupWriteToken(port, { baseCurrency = "INR" } = {}) {
   const client = await new Client(port).init();
-  const setup = await client.req("POST", "/api/lock/setup", { pin: "135790" });
-  assert.equal(setup.status, 200);
+  const setup = await client.req("POST", "/api/setup", { username: "owner", password: "correct horse battery", confirm: "correct horse battery" });
+  assert.equal(setup.status, 200, setup.text);
+  await client.refreshCsrf();
   if (baseCurrency) {
     const cur = await client.req("PUT", "/api/settings/currency", { currency: baseCurrency, rate_display: "USD" });
     assert.equal(cur.status, 200);

@@ -703,27 +703,70 @@
         <div id="settings-tokens-cards" class="token-cards"></div>
       </section>
 
-      <section class="card">
-        <h2>App Lock</h2>
-        <div id="lock-setup-section">
-          <p class="settings-desc">Set a 6-digit PIN to lock the app.</p>
-          <div class="lock-form-row">
-            <label>PIN <input type="password" id="settings-pin" maxlength="6" inputmode="numeric" pattern="[0-9]*" placeholder="6 digits" /></label>
-            <label>Confirm PIN <input type="password" id="settings-pin-confirm" maxlength="6" inputmode="numeric" pattern="[0-9]*" placeholder="Confirm" /></label>
+      <section class="card" id="account-section">
+          <h2>Account</h2>
+          <p class="settings-desc" id="account-summary">Signed in as <strong id="account-username">…</strong>.</p>
+          <div id="account-migration-note" class="account-note" style="display:none;">
+            <p class="settings-desc">Invest More now uses a username and password instead of a PIN. Sign out to finish migrating this account.</p>
           </div>
-          <button id="settings-lock-enable" type="button" class="add-btn">Enable Lock</button>
-          <p id="settings-lock-message" class="form-msg"></p>
-        </div>
-        <div id="lock-recovery-alert-section" style="display:none;"></div>
-        <div id="lock-disable-section" style="display:none;">
-          <p class="lock-active-badge"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px;"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> App is currently locked</p>
-          <div class="lock-form-row">
-            <label>PIN <input type="password" id="settings-disable-pin" maxlength="6" inputmode="numeric" pattern="[0-9]*" placeholder="Enter PIN" /></label>
+          <form id="account-username-form" class="account-form">
+            <h3 class="account-subhead">Change username</h3>
+            <div class="account-field-row">
+              <label for="account-new-username">New username
+                <input type="text" id="account-new-username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="50" />
+              </label>
+              <label for="account-username-password">Current password
+                <input type="password" id="account-username-password" autocomplete="current-password" />
+              </label>
+            </div>
+            <button type="submit" id="account-username-save" class="add-btn">Change username</button>
+            <p id="account-username-message" class="form-msg" role="status"></p>
+          </form>
+          <form id="account-password-form" class="account-form">
+            <h3 class="account-subhead">Change password</h3>
+            <div class="account-field-row">
+              <label for="account-current-password">Current password
+                <input type="password" id="account-current-password" autocomplete="current-password" />
+              </label>
+              <label for="account-new-password">New password
+                <input type="password" id="account-new-password" autocomplete="new-password" minlength="8" />
+              </label>
+              <label for="account-confirm-password">Confirm new password
+                <input type="password" id="account-confirm-password" autocomplete="new-password" minlength="8" />
+              </label>
+            </div>
+            <p class="account-hint">At least 8 characters. Changing your password signs out your other devices.</p>
+            <button type="submit" id="account-password-save" class="add-btn">Change password</button>
+            <p id="account-password-message" class="form-msg" role="status"></p>
+          </form>
+          <form id="account-recovery-form" class="account-form">
+            <h3 class="account-subhead">Recovery code</h3>
+            <p class="settings-desc">This code lets you reset your password if you forget it. Generating a new code immediately invalidates the old one.</p>
+            <div class="account-field-row">
+              <label for="account-recovery-password">Current password
+                <input type="password" id="account-recovery-password" autocomplete="current-password" />
+              </label>
+            </div>
+            <button type="submit" id="account-recovery-save" class="add-btn">Generate new recovery code</button>
+            <p id="account-recovery-message" class="form-msg" role="status"></p>
+            <div id="account-recovery-result" class="recovery-alert" style="display:none;">
+              <div class="recovery-alert-header">✓ New recovery code</div>
+              <div class="recovery-alert-body">
+                <p>Your new recovery code:</p>
+                <code class="recovery-code" id="account-recovery-code"></code>
+                <div class="account-recovery-actions">
+                  <button type="button" id="account-recovery-copy" class="cancel-btn">Copy code</button>
+                </div>
+                <p class="recovery-warning">Save this code now. You won't see it again — the old code no longer works.</p>
+                <p class="recovery-tips">Tips: Save it in your notes app, email it to yourself, or store it in your password manager.</p>
+              </div>
+            </div>
+          </form>
+          <div class="account-signout-row">
+            <button type="button" id="account-signout-btn" class="cancel-btn">Sign out</button>
+            <p id="account-signout-message" class="form-msg" role="status"></p>
           </div>
-          <button id="settings-lock-disable" type="button" class="cancel-btn">Disable Lock</button>
-          <p id="settings-disable-message" class="form-msg"></p>
-        </div>
-      </section>
+        </section>
 
     </div>
     <!-- Mobile filter overlay — Closed (moved outside tab-holdings so it renders when Closed tab is active) -->
