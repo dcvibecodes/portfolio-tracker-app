@@ -1,6 +1,17 @@
-# Invest More v4.23.0
+# Invest More v4.24.0
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
+
+## What's New in v4.24.0
+
+### Auto-Create Ticker Mappings on Token Creates
+
+- **Write-token creates can now use a new ticker** — when `POST /api/holdings` carries a ticker with no mapping yet, the server validates it against Yahoo Finance, creates the mapping uppercased, and inserts the transaction in the same atomic write. No more `409 Add the ticker mapping in the app UI first` for the first buy of a new symbol. Code: `server.js` (`resolveTickerForTokenCreate`, `handleTokenHoldingCreate`).
+- **Clear outcomes** — a real quote returns `201 { id, ticker, shortName, currency }` and warms the watchlist price cache with the quote already fetched; an unknown symbol returns `400 Could not resolve ticker "ZZZZQQ" on Yahoo Finance. Check the symbol and retry.`; Yahoo unavailable, timed out (~8s), or rate-limited returns `503 Yahoo Finance is unavailable right now; nothing was written. Retry with the same Idempotency-Key.` Nothing is written on either failure, so the same key and body can be retried after a `503`; use a new key after correcting a symbol.
+- **Existing mappings untouched** — tickers compare case-insensitively, so a lowercase `nvda` reuses an existing `NVDA` mapping without rewriting its stored casing; a different ticker still returns `409`. Blank tickers behave exactly as before (reuse an existing mapping, otherwise save blank with no mapping created).
+- **Blank-ticker backfill** — when a token auto-creates a mapping, existing rows for that asset name with a blank ticker are filled in inside the same transaction; non-blank tickers are never overwritten.
+- **Browser form unchanged** — the session create path still saves any ticker without a Yahoo check (manual/offline entry), and token edits keep the ticker map read-only. Fix a wrong ticker in Settings → Ticker Mapping (updates every row with that name).
+- Service worker cache bumped to `invest-more-v15`.
 
 ## What's New in v4.23.0
 
@@ -69,9 +80,9 @@ A token profile is technical capability, not permission: only log transactions t
 ### Creating transactions (write tokens)
 
 - Send the key in the `Idempotency-Key` header (or `idempotency_key` body field). Missing key → `400`; empty/overlong key → `400`.
-- Fresh create → `201 { id }`. Replaying the same key with the same payload → `200 { id, deduplicated: true }` (no new row). Same key with a different payload → `409`. If the original holding was later deleted in the UI, replaying returns `200 { id, deduplicated: true, deleted: true }` and does NOT recreate it.
+- Fresh create → `201 { id, ticker, shortName, currency }` (`shortName`/`currency` come from the Yahoo probe when a mapping was auto-created; empty string otherwise). Replaying the same key with the same payload → `200 { id, deduplicated: true }` (no new row). Same key with a different payload → `409`. If the original holding was later deleted in the UI, replaying returns `200 { id, deduplicated: true, deleted: true }` and does NOT recreate it.
 - Keep `buy_price`/`quantity`/`invested_amount`/`invested_base` as finite numbers (`1700` and `"1700"` are treated the same; `NaN`/`Infinity`/non-numeric strings are rejected with `400`).
-- `ticker` must be blank (resolved from the existing mapping) or exactly match the mapped ticker for that asset name; otherwise `409` — add or fix the mapping in Settings → Ticker Mapping first. Token requests never write the ticker map.
+- `ticker` may be blank (resolved from the existing mapping; saved blank if none), match the existing mapped ticker for that asset name case-insensitively, or name a new ticker with no mapping — the server validates it against Yahoo, stores the new mapping uppercased, and returns `201`. A mapped asset with a different non-blank ticker → `409` (fix it in Settings → Ticker Mapping). Yahoo does not know the symbol → `400`; Yahoo unavailable, timed out, or rate-limited → `503` with nothing written (retry the same key and body after `503`; a corrected symbol needs a new key). Token requests still only auto-map on create; token edits keep the ticker map read-only.
 - Foreign-currency entries (currency differs from the base currency) require `invested_base` → else `400`. Sell entries keep the server's sign-negation (send positive magnitudes).
 
 ### Editing transactions (write tokens)

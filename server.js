@@ -523,6 +523,35 @@ async function fetchQuoteData(ticker) {
   return null;
 }
 
+// Hard timeout for the token-create ticker probe (Yahoo can be slow or hang).
+const YAHOO_TICKER_PROBE_TIMEOUT_MS = 8000;
+
+// Raw quote for the token-create ticker probe. Unlike fetchPrice/fetchQuoteData,
+// this lets errors (network, timeout, rate limit) propagate so the caller can
+// tell "Yahoo is unavailable" (throw) apart from "Yahoo does not know this
+// symbol" (resolves to undefined/null).
+async function fetchYahooQuoteForProbe(ticker) {
+  let timer;
+  try {
+    return await Promise.race([
+      (async () => {
+        const yf = await getYF();
+        if (!yf) throw new Error("yahoo-finance2 could not be initialized");
+        return await yf.quote(ticker);
+      })(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Yahoo Finance quote timed out after ${YAHOO_TICKER_PROBE_TIMEOUT_MS}ms`)),
+          YAHOO_TICKER_PROBE_TIMEOUT_MS
+        );
+        if (timer.unref) timer.unref();
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function isValidDate(v) {
   return /^\d{4}-\d{2}-\d{2}$/.test(v);
 }
@@ -1187,7 +1216,62 @@ function sleepSyncMs(ms) {
   } catch (e) {}
 }
 
-function handleTokenHoldingCreate(req, res) {
+// Decides the ticker for a token create BEFORE the synchronous transaction
+// opens. Order: blank ticker keeps today's behavior (reuse an existing mapping,
+// otherwise save blank with no mapping); an existing mapping is reused when it
+// matches (case-insensitive, stored casing untouched) or is a 409 conflict;
+// a ticker with no mapping is validated against Yahoo so a new mapping can be
+// created atomically inside the transaction. Throws { status, message } for
+// conflicts, unknown symbols (400) and Yahoo unavailability (503).
+async function resolveTickerForTokenCreate(assetName, ticker) {
+  const name = String(assetName || "").trim();
+  const inputTicker = ticker === undefined || ticker === null ? "" : String(ticker).trim();
+  const mapped = db.prepare("SELECT ticker FROM ticker_map WHERE asset_name = ?").get(name);
+
+  if (!inputTicker) {
+    return { ticker: mapped ? mapped.ticker : "", probe: null };
+  }
+  if (mapped) {
+    if (String(mapped.ticker).toUpperCase() !== inputTicker.toUpperCase()) {
+      throw { status: 409, message: "Ticker conflicts with the existing mapping; change it in the app UI" };
+    }
+    return { ticker: mapped.ticker, probe: null };
+  }
+
+  const cleanTicker = inputTicker.toUpperCase();
+  let result;
+  try {
+    result = await fetchYahooQuoteForProbe(cleanTicker);
+  } catch (e) {
+    console.error(`Ticker probe failed for ${cleanTicker}:`, e && e.message ? e.message : e);
+    throw {
+      status: 503,
+      message: "Yahoo Finance is unavailable right now; nothing was written. Retry with the same Idempotency-Key."
+    };
+  }
+  if (!result || !result.regularMarketPrice) {
+    throw {
+      status: 400,
+      message: `Could not resolve ticker "${cleanTicker}" on Yahoo Finance. Check the symbol and retry.`
+    };
+  }
+
+  return {
+    ticker: cleanTicker,
+    probe: {
+      ticker: cleanTicker,
+      quoteData: {
+        price: result.regularMarketPrice,
+        day_change: result.regularMarketChange || 0,
+        day_change_pct: result.regularMarketChangePercent || 0
+      },
+      shortName: result.shortName || result.longName || "",
+      currency: result.currency || ""
+    }
+  };
+}
+
+async function handleTokenHoldingCreate(req, res) {
   const body = req.body || {};
   const rawKey = req.get("Idempotency-Key") !== undefined ? req.get("Idempotency-Key") : body.idempotency_key;
   if (rawKey === undefined || rawKey === null) {
@@ -1205,8 +1289,9 @@ function handleTokenHoldingCreate(req, res) {
 
   const tokenId = req.token.id;
   const now = new Date().toISOString();
+  const inputTicker = body.ticker === undefined || body.ticker === null ? "" : String(body.ticker).trim();
 
-  const createTxn = db.transaction(() => {
+  const createTxn = db.transaction((tickerPlan) => {
     const claim = db.prepare("SELECT method, route, payload_hash, holding_id FROM idempotency_keys WHERE token_id = ? AND key = ?").get(tokenId, idemKey);
     if (claim) {
       if (claim.method !== "POST" || claim.route !== "/api/holdings" || claim.payload_hash !== payloadHash) {
@@ -1221,11 +1306,11 @@ function handleTokenHoldingCreate(req, res) {
     }
 
     // Claim the key first; everything below commits atomically or rolls back
-    // together (claim + holding + FIFO rebuild), so a retry is always safe.
+    // together (claim + mapping + holding + FIFO rebuild), so a retry is safe.
     db.prepare("INSERT INTO idempotency_keys (token_id, key, method, route, payload_hash, holding_id, created_at) VALUES (?, ?, 'POST', '/api/holdings', ?, NULL, ?)").run(tokenId, idemKey, payloadHash, now);
 
     // Same validation semantics as the session route
-    const { date, name, asset_class, asset_type, broker, txn_type, currency, notes, ticker } = body;
+    const { date, name, asset_class, asset_type, broker, txn_type, currency, notes } = body;
     if (!isValidDate(date)) throw { status: 400, message: "Invalid date format (YYYY-MM-DD)." };
     if (!name || !asset_class) throw { status: 400, message: "Name and asset class are required." };
 
@@ -1237,15 +1322,40 @@ function handleTokenHoldingCreate(req, res) {
       amt = -Math.abs(amt);
     }
 
-    // Ticker map is read-only for tokens: resolve blank tickers, never upsert.
-    let resolvedTicker = (ticker || "").trim();
-    if (!resolvedTicker) {
-      const mapped = db.prepare("SELECT ticker FROM ticker_map WHERE asset_name = ?").get(name.trim());
+    // Ticker resolution (the Yahoo probe already ran before the transaction).
+    // Re-read the mapping here: another request may have created it while the
+    // probe was in flight, in which case it is reused, never overwritten.
+    const assetName = name.trim();
+    const probe = tickerPlan && tickerPlan.probe ? tickerPlan.probe : null;
+    const mapped = db.prepare("SELECT ticker FROM ticker_map WHERE asset_name = ?").get(assetName);
+    let resolvedTicker = "";
+    let mappingCreated = false;
+    if (!inputTicker) {
       if (mapped) resolvedTicker = mapped.ticker;
+    } else if (mapped) {
+      if (String(mapped.ticker).toUpperCase() !== inputTicker.toUpperCase()) {
+        throw { status: 409, message: "Ticker conflicts with the existing mapping; change it in the app UI" };
+      }
+      resolvedTicker = mapped.ticker;
     } else {
-      const mapped = db.prepare("SELECT ticker FROM ticker_map WHERE asset_name = ?").get(name.trim());
-      if (!mapped) throw { status: 409, message: "Add the ticker mapping in the app UI first" };
-      if (mapped.ticker !== resolvedTicker) throw { status: 409, message: "Ticker conflicts with the existing mapping; change it in the app UI" };
+      if (!probe || probe.ticker.toUpperCase() !== inputTicker.toUpperCase()) {
+        // Mapping vanished/changed between the preflight and the transaction;
+        // the caller re-probes outside the transaction and retries.
+        throw { needsTickerProbe: true };
+      }
+      const cleanTicker = inputTicker.toUpperCase();
+      const insertInfo = db.prepare("INSERT OR IGNORE INTO ticker_map (asset_name, ticker) VALUES (?, ?)").run(assetName, cleanTicker);
+      const storedMapping = db.prepare("SELECT ticker FROM ticker_map WHERE asset_name = ?").get(assetName);
+      if (!storedMapping) throw new Error("Ticker mapping insert failed");
+      if (String(storedMapping.ticker).toUpperCase() !== cleanTicker) {
+        throw { status: 409, message: "Ticker conflicts with the existing mapping; change it in the app UI" };
+      }
+      if (insertInfo.changes > 0) {
+        mappingCreated = true;
+        // Backfill only blank tickers for this asset; never overwrite a non-blank ticker.
+        db.prepare("UPDATE holdings SET ticker = ? WHERE name = ? AND (ticker IS NULL OR ticker = '')").run(storedMapping.ticker, assetName);
+      }
+      resolvedTicker = storedMapping.ticker;
     }
 
     const defaultCur = getDefaultCurrency();
@@ -1265,7 +1375,7 @@ function handleTokenHoldingCreate(req, res) {
       VALUES (@date, @name, @asset_class, @asset_type, @broker, @txn_type, @buy_price, @quantity, @invested_amount, @currency, @notes, @ticker, @invested_base)
     `).run({
       date,
-      name: name.trim(),
+      name: assetName,
       asset_class: asset_class.trim(),
       asset_type: (asset_type || "").trim(),
       broker: (broker || "").trim(),
@@ -1279,26 +1389,70 @@ function handleTokenHoldingCreate(req, res) {
       invested_base: investedBase
     });
 
-    rebuildAssetLots(name.trim());
+    rebuildAssetLots(assetName);
     db.prepare("UPDATE idempotency_keys SET holding_id = ? WHERE token_id = ? AND key = ?").run(result.lastInsertRowid, tokenId, idemKey);
-    return { id: Number(result.lastInsertRowid) };
+    return {
+      id: Number(result.lastInsertRowid),
+      ticker: resolvedTicker,
+      shortName: probe ? (probe.shortName || "") : "",
+      currency: probe ? (probe.currency || "") : "",
+      cacheQuote: probe ? probe.quoteData : null,
+      mappingCreated,
+      mappingCurrency: probe && probe.currency ? probe.currency : holdingCurrency
+    };
   });
 
-  // Bounded busy handling: BEGIN IMMEDIATE can hit SQLITE_BUSY under
-  // contention (e.g. a second connection touching the same DB file).
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const outcome = createTxn.immediate();
-      if (outcome.deduplicated) return res.json(outcome); // 200 replay
-      return res.status(201).json({ id: outcome.id });
-    } catch (e) {
-      if (e && e.status) return res.status(e.status).json({ error: e.message });
-      if (e && /BUSY|LOCKED/i.test(e && e.message ? e.message : "") && attempt < 5) {
-        sleepSyncMs(50);
-        continue;
-      }
-      throw e;
+  const resolvePlan = () => resolveTickerForTokenCreate(String(body.name || "").trim(), body.ticker);
+
+  const execute = async () => {
+    let tickerPlan = null;
+    // If a claim already exists, let the transaction answer the replay/409
+    // first without calling Yahoo (an identical retry works even if Yahoo is down).
+    const preClaim = db.prepare("SELECT method, route, payload_hash, holding_id FROM idempotency_keys WHERE token_id = ? AND key = ?").get(tokenId, idemKey);
+    if (!preClaim) {
+      // Preserve today's 400 ordering before touching Yahoo.
+      if (!isValidDate(body.date)) throw { status: 400, message: "Invalid date format (YYYY-MM-DD)." };
+      if (!body.name || !body.asset_class) throw { status: 400, message: "Name and asset class are required." };
+      tickerPlan = await resolvePlan();
     }
+
+    for (let probeRound = 0; probeRound < 3; probeRound++) {
+      // Bounded busy handling: BEGIN IMMEDIATE can hit SQLITE_BUSY under
+      // contention (e.g. a second connection touching the same DB file).
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const outcome = createTxn.immediate(tickerPlan);
+          if (outcome.deduplicated) return res.json(outcome); // 200 replay
+          if (outcome.cacheQuote) setCachedQuote(outcome.ticker, outcome.cacheQuote);
+          if (outcome.mappingCreated) {
+            console.log(`[ticker-map] created ${outcome.ticker} for ${outcome.shortName || outcome.ticker} (${outcome.mappingCurrency}) via token create`);
+          }
+          return res.status(201).json({
+            id: outcome.id,
+            ticker: outcome.ticker,
+            shortName: outcome.shortName,
+            currency: outcome.currency
+          });
+        } catch (e) {
+          if (e && e.needsTickerProbe) break;
+          if (e && e.status) return res.status(e.status).json({ error: e.message });
+          if (e && /BUSY|LOCKED/i.test(e && e.message ? e.message : "") && attempt < 5) {
+            sleepSyncMs(50);
+            continue;
+          }
+          throw e;
+        }
+      }
+      tickerPlan = await resolvePlan();
+    }
+    throw new Error("Ticker resolution did not converge");
+  };
+
+  try {
+    await execute();
+  } catch (e) {
+    if (e && e.status) return res.status(e.status).json({ error: e.message });
+    throw e;
   }
 }
 
@@ -1536,7 +1690,7 @@ function handleTokenHoldingUpdate(req, res) {
   }
 }
 
-app.post("/api/holdings", (req, res) => {
+app.post("/api/holdings", asyncHandler(async (req, res) => {
   if (req.token) return handleTokenHoldingCreate(req, res);
   const { date, name, asset_class, asset_type, broker, txn_type, buy_price, quantity, invested_amount, currency, notes, ticker, invested_base } = req.body;
   if (!isValidDate(date)) return res.status(400).json({ error: "Invalid date format (YYYY-MM-DD)." });
@@ -1588,7 +1742,7 @@ app.post("/api/holdings", (req, res) => {
 
   try { rebuildAssetLots(name.trim()); } catch(e) { console.error("rebuildAssetLots:", e.message); }
   res.json({ id: result.lastInsertRowid });
-});
+}));
 
 app.put("/api/holdings/:id", (req, res) => {
   if (req.token) return handleTokenHoldingUpdate(req, res);
