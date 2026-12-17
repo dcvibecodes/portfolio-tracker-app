@@ -1,8 +1,8 @@
-# Invest More v4.25.0
+# Invest More v5.0.0
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
 
-## What's New in v4.25.0
+## What's New in v5.0.0
 
 ### Account Sign-In Replaces the PIN Lock
 
