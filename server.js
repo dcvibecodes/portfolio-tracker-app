@@ -1361,10 +1361,15 @@ app.use(csrfProtectionMiddleware);
 app.use(authMiddleware);
 app.use(compression());
 app.use(express.static(path.join(__dirname, "public"), {
-  etag: false,
   setHeaders: (res, filePath) => {
-    if (filePath.endsWith(".html") || filePath.endsWith(".js") || filePath.endsWith(".css")) {
+    if (filePath.endsWith(".html")) {
       res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    } else if (filePath.endsWith(".js") || filePath.endsWith(".css")) {
+      res.setHeader("Cache-Control", "public, no-cache");
+    } else if (filePath.endsWith(".woff2") || filePath.endsWith(".woff")) {
+      res.setHeader("Cache-Control", "public, max-age=604800");
+    } else if (/\.(png|svg|ico|webp)$/i.test(filePath) || filePath.endsWith("manifest.json")) {
+      res.setHeader("Cache-Control", "public, max-age=86400");
     }
   }
 }));
