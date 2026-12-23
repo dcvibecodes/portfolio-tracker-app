@@ -1,7 +1,12 @@
-# Invest More v5.0.0
+# Invest More v5.1.0
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
 
+## What's New in v5.1.0
+
+- **In-app update prompt with a real full reload** — App pages expose `<meta name="app-version">` and the public `GET /api/version` endpoint returns the running version with `Cache-Control: no-store`. When the server version differs, an in-app **Invest More updated** dialog offers **Reload now** and **Later** (Escape dismisses) and warns that reloading clears unsent text; it never auto-reloads. Later keeps a persistent **Update ready — Reload** pill. Reload now registers `/sw.js?v=<new version>`, sends `SKIP_WAITING` to a waiting worker, waits briefly for `controllerchange`, then performs a full `location.reload()`.
+- **Detection and service worker** — Version checks run at load, on visibility/focus/pageshow/online, and every 60 seconds. The service worker cache is bumped to `invest-more-v17`; `/api/*` stays network-only and HTML is served with `no-store` so a reload always gets the new page.
+
 ## What's New in v5.0.0
 
 ### Account Sign-In Replaces the PIN Lock

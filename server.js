@@ -11,6 +11,7 @@ const auth = require("./auth");
 const app = express();
 const PORT = Number(process.env.PORT) || 3001;
 const VERSION = require("./package.json").version;
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, "public", "index.html"), "utf8").replace(/__APP_VERSION__/g, VERSION);
 
 // --- Rate Limiting (in-memory) ---
 const rateLimitMap = new Map(); // key -> { count, resetAt }
@@ -887,6 +888,7 @@ function authMiddleware(req, res, next) {
   }
   const openPaths = [
     "/api/session",
+    "/api/version",
     "/api/setup",
     "/api/login",
     "/api/auth/migrate",
@@ -1360,6 +1362,16 @@ app.get("/api/csrf-token", (req, res) => {
 app.use(csrfProtectionMiddleware);
 app.use(authMiddleware);
 app.use(compression());
+app.get("/api/version", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ version: VERSION });
+});
+
+app.get(["/", "/index.html"], (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.type("html").send(INDEX_HTML);
+});
+
 app.use(express.static(path.join(__dirname, "public"), {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith(".html")) {
