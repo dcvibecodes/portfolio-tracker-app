@@ -1,6 +1,10 @@
-# Invest More v5.1.0
+# Invest More v5.1.1
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
+
+## What's New in v5.1.1
+
+- **Version bump for update-prompt verification** — No visible or functional changes; this release only advances the version so open v5.1.0 pages can detect the newer server version and show the in-app update prompt.
 
 ## What's New in v5.1.0
 
