@@ -734,6 +734,30 @@ if (process.env.TRUST_PROXY) {
 }
 const cookieSecure = process.env.COOKIE_SECURE === "auto" ? "auto" : process.env.COOKIE_SECURE === "true";
 
+// Express-session writes only Expires for connect.sid. iOS Home Screen web
+// apps have intermittently dropped/reverted Expires-only session cookies;
+// append Max-Age (computed from Expires) so the cookie is explicitly persistent
+// and matches the working apps. Also covers clearCookie (Max-Age=0).
+function sessionCookieMaxAge(value) {
+  const add = (header) => {
+    if (typeof header !== "string" || !/^connect\.sid=/.test(header)) return header;
+    if (/;\s*Max-Age=/i.test(header)) return header;
+    const match = /;\s*Expires=([^;]+)/i.exec(header);
+    const expires = match ? Date.parse(match[1]) : NaN;
+    if (!Number.isFinite(expires)) return header;
+    return `${header}; Max-Age=${Math.max(0, Math.floor((expires - Date.now()) / 1000))}`;
+  };
+  return Array.isArray(value) ? value.map(add) : add(value);
+}
+app.use((req, res, next) => {
+  const original = res.setHeader;
+  res.setHeader = function setHeaderWithSessionAge(name, value) {
+    if (String(name).toLowerCase() === "set-cookie") value = sessionCookieMaxAge(value);
+    return original.call(this, name, value);
+  };
+  next();
+});
+
 // Session Setup
 app.use(session({
   store: new SqliteSessionStore(db),
@@ -892,8 +916,12 @@ const CSRF_EXEMPT_PATHS = [
   "/api/csrf-token"
 ];
 
+// Initialize CSRF only for authenticated sessions. Unauthenticated/static
+// requests must not create anonymous sessions or emit Set-Cookie: asset and
+// manifest fetches without cookies were creating hundreds of junk rows and
+// noisy Set-Cookie headers on iOS web apps.
 function csrfTokenMiddleware(req, res, next) {
-  if (!req.session.csrfToken) {
+  if (req.session && (req.session.userId || req.session.authenticated === true) && !req.session.csrfToken) {
     req.session.csrfToken = crypto.randomBytes(32).toString("hex");
   }
   next();

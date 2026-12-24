@@ -649,3 +649,35 @@ test("backup export contains no auth secrets; import never overwrites credential
     } finally { db.close(); }
   } finally { await stopServer(srv2); }
 });
+
+test("anonymous public requests create no session cookie and login cookie includes Max-Age", async () => {
+  const p = port();
+  const dataDir = tmpDir();
+  const srv = await startServer({ dataDir, port: p });
+  try {
+    for (const pathname of ["/", "/manifest.json", "/sw.js", "/style.css", "/api/session", "/api/csrf-token"]) {
+      const res = await fetch(`http://127.0.0.1:${p}${pathname}`);
+      assert.ok(res.status < 500, pathname);
+      const cookies = (res.headers.getSetCookie() || []).filter((c) => c.startsWith("connect.sid="));
+      assert.equal(cookies.length, 0, `${pathname} must not emit a session cookie`);
+    }
+    const db0 = openDb(dataDir);
+    try { assert.equal(db0.prepare("SELECT COUNT(*) AS c FROM sessions").get().c, 0, "no anonymous session rows"); }
+    finally { db0.close(); }
+
+    const setup = await fetch(`http://127.0.0.1:${p}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: USER, password: PASS, confirm: PASS }),
+    });
+    assert.equal(setup.status, 200, await setup.clone().text());
+    const cookie = (setup.headers.getSetCookie() || []).find((c) => c.startsWith("connect.sid=")) || "";
+    assert.match(cookie, /;\s*Expires=/i);
+    assert.match(cookie, /;\s*Max-Age=60(?:4799|4800)\b/i, "login cookie is explicitly persistent");
+    assert.match(cookie, /;\s*HttpOnly/i);
+    assert.match(cookie, /;\s*SameSite=Strict/i);
+    const db = openDb(dataDir);
+    try { assert.equal(db.prepare("SELECT COUNT(*) AS c FROM sessions WHERE json_extract(sess, '$.userId') IS NOT NULL").get().c, 1); }
+    finally { db.close(); }
+  } finally { await stopServer(srv); }
+});

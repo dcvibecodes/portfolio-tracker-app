@@ -1,6 +1,12 @@
-# Invest More v5.2.0
+# Invest More v5.2.1
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
+
+## What's New in v5.2.1
+
+- **Session persistence hardening** — `connect.sid` now includes an explicit `Max-Age` alongside `Expires`, so it is unambiguously a persistent cookie for iOS Home Screen/Safari (matching Scrawl and Relay, which did not report random sign-outs).
+- **No anonymous sessions on public traffic** — CSRF tokens are initialized only for already-authenticated sessions. `/`, `/api/session`, `/api/csrf-token`, `/manifest.json`, `/sw.js` and static assets no longer create anonymous session rows or emit `Set-Cookie` headers, removing hundreds of junk sessions and avoiding `Set-Cookie` noise on manifest/asset fetches.
+- **Tests** — Added checks for `Max-Age`, absence of anonymous session cookies/rows on public paths, and the existing auth/session suite.
 
 ## What's New in v5.2.0
 
