@@ -2493,6 +2493,9 @@ function positionChartTooltip(el, chart, tooltip) {
 
   //--- Settings Loader & Renders ---
   async function loadSettings() {
+    // API tokens render independently: start their fetch first and never let
+    // the other settings cards delay or block the Settings tab.
+    loadTokens();
     try {
       const [classes, types, brokersData, tickers] = await Promise.all([
         apiFetch("/api/settings/asset-classes"),
@@ -2509,7 +2512,6 @@ function positionChartTooltip(el, chart, tooltip) {
       renderSettingsList("settings-brokers-list", brokersData, "brokers");
       renderTickersList(tickers);
       loadAccountSettings();
-      loadTokens();
     } catch(e) { toast("Failed to load settings", "error"); }
   }
 
@@ -2525,60 +2527,200 @@ function positionChartTooltip(el, chart, tooltip) {
     return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   }
 
-  async function loadTokens() {
-    const tbody = document.getElementById("settings-tokens-list");
-    const cards = document.getElementById("settings-tokens-cards");
-    if (!tbody || !cards) return;
-    const renderEmpty = (text) => {
-      tbody.innerHTML = `<tr><td colspan="5" class="settings-desc">${text}</td></tr>`;
-      cards.innerHTML = `<p class="token-empty">${text}</p>`;
-    };
-    try {
-      const data = await apiFetch("/api/tokens");
-      const tokens = data.tokens || [];
-      if (tokens.length === 0) {
-        renderEmpty("No API tokens yet.");
-        return;
+  const TOKEN_ACCESS_LABELS = { read: "Read only", write: "Read + write", manage: "Read + write + delete" };
+  const TOKEN_PROFILE_WARNINGS = {
+    write: "Read + write tokens can add and edit individual transactions in your ledger, but cannot delete, batch-update, batch-delete, copy, rename, or change settings. Only create one for an agent you trust, and only dictate entries you have verified yourself.",
+    manage: "Read + write + delete tokens can add, edit, delete (including batch), copy, rename, and change holdings, but cannot change settings or manage tokens. Only create one for an agent you trust, and only ask it to make entries you have verified yourself."
+  };
+  function tokenAccessLabel(profile) {
+    return TOKEN_ACCESS_LABELS[profile] || profile || "Read only";
+  }
+
+  // Local token list state: mutations update this list in place instead of
+  // refetching the whole list, and each load is tagged with a sequence number
+  // so a stale response can never overwrite newer rows.
+  const tokenState = {
+    tokens: [],
+    loaded: false,
+    loading: false,
+    error: "",
+    seq: 0,
+    pending: new Map(), // token id -> "revoke" | "delete"
+    localOnly: new Set(), // locally created ids not yet confirmed by a list fetch
+    armed: null,        // { id, action } while an inline two-step confirm is armed
+    armTimer: null
+  };
+
+  function setTokenMessage(text, kind) {
+    const msg = document.getElementById("settings-token-message");
+    if (!msg) return;
+    msg.textContent = text || "";
+    msg.className = kind ? "form-msg " + kind : "form-msg";
+  }
+
+  function clearTokenArm() {
+    if (tokenState.armTimer) {
+      window.clearTimeout(tokenState.armTimer);
+      tokenState.armTimer = null;
+    }
+    tokenState.armed = null;
+  }
+
+  function tokenRowHtml(t) {
+    const id = Number(t.id);
+    const revoked = !!t.revoked_at;
+    const pendingAction = tokenState.pending.get(id) || "";
+    const armed = tokenState.armed && tokenState.armed.id === id && tokenState.armed.action === (revoked ? "delete" : "revoke");
+    const accessClass = t.profile === "read" ? "" : " is-elevated";
+    const lastUsed = t.last_used_at ? formatTokenDate(t.last_used_at) : "Never";
+    let action;
+    if (revoked) {
+      const label = pendingAction === "delete" ? "Deleting…" : (pendingAction === "revoke" ? "Revoking…" : (armed ? "Confirm delete" : "Delete permanently"));
+      const cls = armed && !pendingAction ? " token-action-confirm" : "";
+      action = `<button type="button" class="cancel-btn token-action-btn token-action-danger${cls}" data-token-action="delete" data-token-id="${id}"${pendingAction ? " disabled" : ""}>${label}</button>`;
+    } else {
+      const label = armed ? "Confirm revoke" : "Revoke";
+      const cls = armed ? " token-action-confirm" : "";
+      action = `<button type="button" class="cancel-btn token-action-btn${cls}" data-token-action="revoke" data-token-id="${id}"${pendingAction ? " disabled" : ""}>${label}</button>`;
+    }
+    return `<div class="token-row${revoked ? " is-revoked" : ""}" data-token-row="${id}">
+      <div class="token-row-main">
+        <span class="token-row-name">${escapeHtml(t.name)}</span>
+        <span class="token-row-access${accessClass}">${escapeHtml(tokenAccessLabel(t.profile))}</span>
+      </div>
+      <div class="token-row-meta">
+        ${revoked ? `<span class="token-row-status" title="${escapeHtml(t.revoked_at || "")}">Revoked ${escapeHtml(formatTokenDate(t.revoked_at))}</span>` : ""}
+        <span title="${escapeHtml(t.last_used_at || "")}">Last used: ${escapeHtml(lastUsed)}</span>
+      </div>
+      <div class="token-row-actions">${action}</div>
+    </div>`;
+  }
+
+  function renderTokens() {
+    const block = document.getElementById("settings-tokens-block");
+    if (!block) return;
+    let html = "";
+    if (tokenState.error) {
+      html += `<div class="token-error">
+        <span class="form-msg error">${escapeHtml(tokenState.error)}</span>
+        <button type="button" class="cancel-btn" data-token-retry>Retry</button>
+      </div>`;
+    }
+    if (!tokenState.loaded && tokenState.loading) {
+      if (!html) html = `<p class="token-empty">Loading API tokens…</p>`;
+    } else if (tokenState.loaded) {
+      if (tokenState.tokens.length === 0) {
+        if (!html) html = `<p class="token-empty">No API tokens yet.</p>`;
+      } else {
+        const active = tokenState.tokens.filter((t) => !t.revoked_at);
+        const revoked = tokenState.tokens.filter((t) => !!t.revoked_at);
+        if (active.length) html += `<div class="token-group">${active.map(tokenRowHtml).join("")}</div>`;
+        if (revoked.length) html += `<div class="token-group token-group-revoked">${revoked.map(tokenRowHtml).join("")}</div>`;
       }
-      const profileLabel = (profile) => profile === "write" ? "Read + write" : "Read only";
-      tbody.innerHTML = tokens.map((t) => {
-        const revoked = !!t.revoked_at;
-        const action = revoked
-          ? `<span class="settings-desc">Revoked</span>`
-          : `<button type="button" class="cancel-btn" data-token-revoke="${t.id}">Revoke</button>`;
-        const createdLabel = escapeHtml(formatTokenDate(t.created_at));
-        const lastUsedLabel = escapeHtml(formatTokenDate(t.last_used_at));
-        return `<tr><td>${escapeHtml(t.name)}</td><td>${profileLabel(t.profile)}</td><td title="${escapeHtml(t.created_at || "")}">${createdLabel}</td><td title="${escapeHtml(t.last_used_at || "")}">${lastUsedLabel}</td><td class="col-actions">${action}</td></tr>`;
-      }).join("");
-      cards.innerHTML = tokens.map((t) => {
-        const revoked = !!t.revoked_at;
-        const action = revoked
-          ? `<span class="token-card-revoked">Revoked</span>`
-          : `<button type="button" class="cancel-btn" data-token-revoke="${t.id}">Revoke</button>`;
-        return `<div class="token-card${revoked ? " is-revoked" : ""}">
-          <div class="token-card-head">
-            <span class="token-card-name">${escapeHtml(t.name)}</span>
-            <span class="token-card-badge${t.profile === "write" ? " is-write" : ""}">${profileLabel(t.profile)}</span>
-          </div>
-          <div class="token-card-meta">
-            <div class="token-card-field"><span class="token-card-label">Created</span><span class="token-card-value" title="${escapeHtml(t.created_at || "")}">${escapeHtml(formatTokenDate(t.created_at))}</span></div>
-            <div class="token-card-field"><span class="token-card-label">Last used</span><span class="token-card-value" title="${escapeHtml(t.last_used_at || "")}">${escapeHtml(formatTokenDate(t.last_used_at))}</span></div>
-          </div>
-          <div class="token-card-actions">${action}</div>
-        </div>`;
-      }).join("");
-      document.querySelectorAll("#settings-tokens-list [data-token-revoke], #settings-tokens-cards [data-token-revoke]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const msg = document.getElementById("settings-token-message");
-          try {
-            await apiFetch("/api/tokens/" + btn.getAttribute("data-token-revoke") + "/revoke", { method: "POST" });
-            if (msg) { msg.textContent = "Token revoked."; msg.className = "form-msg success"; }
-            loadTokens();
-          } catch (e) { if (msg) { msg.textContent = e.message || "Failed"; msg.className = "form-msg error"; } }
-        });
+    }
+    block.innerHTML = html;
+  }
+
+  async function loadTokens() {
+    const block = document.getElementById("settings-tokens-block");
+    if (!block) return;
+    const seq = ++tokenState.seq;
+    tokenState.loading = true;
+    tokenState.error = "";
+    renderTokens();
+    try {
+      const res = await fetch("/api/tokens", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "application/json" }
       });
+      const data = await res.json().catch(() => ({}));
+      if (seq !== tokenState.seq) return; // stale response: a newer load or local create won
+      if (!res.ok) {
+        const err = new Error(res.status === 403
+          ? (data.error || "Token management needs an account set up first.")
+          : (data.error || "Could not load API tokens."));
+        err.fromResponse = true;
+        throw err;
+      }
+      const fetched = (data.tokens || []).map((t) => ({ ...t }));
+      const fetchedIds = new Set(fetched.map((t) => Number(t.id)));
+      const localExtras = tokenState.tokens.filter((t) => tokenState.localOnly.has(Number(t.id)) && !fetchedIds.has(Number(t.id)));
+      for (const id of Array.from(tokenState.localOnly)) {
+        if (fetchedIds.has(id)) tokenState.localOnly.delete(id);
+      }
+      tokenState.tokens = fetched.concat(localExtras);
+      tokenState.loaded = true;
+      tokenState.loading = false;
+      tokenState.error = "";
+      renderTokens();
     } catch (e) {
-      renderEmpty("Token management needs an account set up first.");
+      if (seq !== tokenState.seq) return;
+      tokenState.loading = false;
+      tokenState.error = e && e.fromResponse
+        ? (e.message || "Could not load API tokens.")
+        : "Could not load API tokens. Check your connection and try again.";
+      renderTokens();
+    }
+  }
+
+  async function confirmTokenRevoke(id) {
+    if (tokenState.pending.has(id)) return;
+    const index = tokenState.tokens.findIndex((t) => Number(t.id) === id);
+    if (index === -1) return;
+    const token = tokenState.tokens[index];
+    if (!token || token.revoked_at) return;
+    const snapshot = { ...token };
+    // Optimistic: mark the row revoked/disabled immediately, reconcile after.
+    tokenState.seq += 1; // any in-flight list load is now stale
+    tokenState.loading = false;
+    tokenState.pending.set(id, "revoke");
+    token.revoked_at = new Date().toISOString();
+    renderTokens();
+    setTokenMessage("Revoking token…", "");
+    try {
+      const data = await apiFetch("/api/tokens/" + id + "/revoke", { method: "POST" });
+      tokenState.pending.delete(id);
+      const current = tokenState.tokens.find((t) => Number(t.id) === id);
+      if (current && data && data.revoked_at) current.revoked_at = data.revoked_at;
+      renderTokens();
+      setTokenMessage("Token revoked. It can no longer access your portfolio.", "success");
+    } catch (e) {
+      tokenState.pending.delete(id);
+      const at = tokenState.tokens.findIndex((t) => Number(t.id) === id);
+      if (at !== -1) tokenState.tokens[at] = snapshot;
+      renderTokens();
+      setTokenMessage((e && e.message) || "Failed to revoke token.", "error");
+    }
+  }
+
+  async function confirmTokenDelete(id) {
+    if (tokenState.pending.has(id)) return;
+    const index = tokenState.tokens.findIndex((t) => Number(t.id) === id);
+    if (index === -1) return;
+    const token = tokenState.tokens[index];
+    if (!token || !token.revoked_at) return;
+    const snapshot = { ...token };
+    // Optimistic: remove the row now; restore it at its original position on failure.
+    tokenState.seq += 1; // any in-flight list load is now stale
+    tokenState.loading = false;
+    tokenState.pending.set(id, "delete");
+    tokenState.tokens.splice(index, 1);
+    renderTokens();
+    try {
+      await apiFetch("/api/tokens/" + id, { method: "DELETE" });
+      tokenState.pending.delete(id);
+      tokenState.localOnly.delete(id);
+      setTokenMessage("Token deleted permanently.", "success");
+    } catch (e) {
+      tokenState.pending.delete(id);
+      if (!tokenState.tokens.some((t) => Number(t.id) === id)) {
+        const at = Math.max(0, Math.min(index, tokenState.tokens.length));
+        tokenState.tokens.splice(at, 0, snapshot);
+      }
+      renderTokens();
+      setTokenMessage((e && e.message) || "Failed to delete token.", "error");
     }
   }
 
@@ -3388,26 +3530,88 @@ function positionChartTooltip(el, chart, tooltip) {
   const tokenProfileSelect = document.getElementById("settings-token-profile");
   if (tokenProfileSelect) {
     const syncTokenWarning = () => {
-      document.getElementById("settings-token-profile-warning").style.display = tokenProfileSelect.value === "write" ? "block" : "none";
+      const warning = document.getElementById("settings-token-profile-warning");
+      if (!warning) return;
+      const text = TOKEN_PROFILE_WARNINGS[tokenProfileSelect.value] || "";
+      warning.textContent = text;
+      warning.style.display = text ? "block" : "none";
     };
     tokenProfileSelect.addEventListener("change", syncTokenWarning);
     syncTokenWarning();
   }
+
+  const tokensBlock = document.getElementById("settings-tokens-block");
+  if (tokensBlock) {
+    tokensBlock.addEventListener("click", (event) => {
+      const retryBtn = event.target.closest("[data-token-retry]");
+      if (retryBtn) {
+        loadTokens();
+        return;
+      }
+      const btn = event.target.closest("[data-token-action]");
+      if (!btn || btn.disabled) return;
+      const id = Number(btn.getAttribute("data-token-id"));
+      const action = btn.getAttribute("data-token-action");
+      if (!Number.isFinite(id) || tokenState.pending.has(id)) return;
+      const armed = tokenState.armed;
+      if (!armed || armed.id !== id || armed.action !== action) {
+        clearTokenArm();
+        tokenState.armed = { id, action };
+        renderTokens();
+        tokenState.armTimer = window.setTimeout(() => {
+          tokenState.armTimer = null;
+          if (tokenState.armed && tokenState.armed.id === id && tokenState.armed.action === action) {
+            tokenState.armed = null;
+            renderTokens();
+          }
+        }, 4000);
+        return;
+      }
+      clearTokenArm();
+      renderTokens();
+      if (action === "revoke") confirmTokenRevoke(id);
+      else if (action === "delete") confirmTokenDelete(id);
+    });
+  }
+
   const tokenAddBtn = document.getElementById("settings-token-add-btn");
   if (tokenAddBtn) {
     tokenAddBtn.addEventListener("click", async () => {
-      const msg = document.getElementById("settings-token-message");
+      if (tokenAddBtn.disabled) return;
       const name = document.getElementById("settings-token-name").value;
       const profile = document.getElementById("settings-token-profile").value;
+      btnLoading(tokenAddBtn, true);
       try {
         const data = await apiFetch("/api/tokens", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, profile }) });
         document.getElementById("settings-token-once").style.display = "block";
         document.getElementById("settings-token-once-value").value = data.token;
         document.getElementById("settings-token-once-text").textContent = data.token;
         document.getElementById("settings-token-name").value = "";
-        if (msg) { msg.textContent = "Token created. Copy it now — it will never be shown again."; msg.className = "form-msg success"; }
-        loadTokens();
-      } catch (e) { if (msg) { msg.textContent = e.message || "Failed"; msg.className = "form-msg error"; } }
+        // Add the returned row locally; if a list load was already in flight,
+        // keep this row through the merge instead of ordering a second fetch.
+        clearTokenArm();
+        if (tokenState.loaded) {
+          tokenState.seq += 1;
+          tokenState.loading = false;
+        }
+        tokenState.loaded = true;
+        tokenState.error = "";
+        tokenState.localOnly.add(Number(data.id));
+        tokenState.tokens.push({
+          id: data.id,
+          name: data.name,
+          profile: data.profile,
+          created_at: data.created_at,
+          last_used_at: null,
+          revoked_at: null
+        });
+        renderTokens();
+        setTokenMessage("Token created. Copy it now — it will never be shown again.", "success");
+      } catch (e) {
+        setTokenMessage((e && e.message) || "Failed to create token.", "error");
+      } finally {
+        btnLoading(tokenAddBtn, false);
+      }
     });
   }
   const tokenCopyBtn = document.getElementById("settings-token-copy-btn");
@@ -3895,10 +4099,26 @@ document.addEventListener("click", function(e) {
 
 // ===== APP UPDATE PROMPT =====
 (function initAppUpdatePrompt() {
+  const UPDATE_RELOAD_WATCHDOG_MS = 5000;
+  const RELOADING_LABEL = "Reloading…";
+  function clearReloadParamFromUrl() {
+    try {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has("_invest_reload")) return;
+      url.searchParams.delete("_invest_reload");
+      const clean = url.pathname + (url.search || "") + url.hash;
+      if (window.history && typeof window.history.replaceState === "function") {
+        window.history.replaceState(window.history.state, "", clean);
+      }
+    } catch (error) {
+      /* keep the URL if history is unavailable */
+    }
+  }
+  clearReloadParamFromUrl();
   const meta = document.querySelector('meta[name="app-version"]');
   const loadedVersion = meta ? String(meta.getAttribute("content") || "").trim() : "";
   if (!loadedVersion) return;
-  const updateState = { version: "", dismissed: false, checking: false, reloading: false, overlay: null, ready: null };
+  const updateState = { version: "", dismissed: false, checking: false, reloading: false, overlay: null, ready: null, reloadWatchdog: null };
   function ensureUi() {
     if (updateState.overlay) return;
     const overlay = document.createElement("div");
@@ -3907,6 +4127,7 @@ document.addEventListener("click", function(e) {
     overlay.innerHTML = '<div class="app-update-card" role="alertdialog" aria-modal="true" aria-labelledby="app-update-title" aria-describedby="app-update-desc">' +
       '<h2 id="app-update-title">Invest More updated</h2>' +
       '<p id="app-update-desc">A new version is ready. Reload to get the latest features and fixes. If you are typing unsaved text, finish it first — reloading clears it.</p>' +
+      '<p class="app-update-hint" hidden>Reload is taking too long. Tap Reload now again, or close and reopen Invest More.</p>' +
       '<div class="app-update-actions"><button type="button" class="app-update-later">Later</button><button type="button" class="app-update-reload">Reload now</button></div></div>';
     document.body.appendChild(overlay);
     const ready = document.createElement("button");
@@ -3921,6 +4142,22 @@ document.addEventListener("click", function(e) {
     updateState.overlay = overlay;
     updateState.ready = ready;
   }
+  function setButtonBusy(button, label) {
+    if (!button) return;
+    if (!button.dataset.idleText) button.dataset.idleText = button.textContent;
+    button.disabled = true;
+    button.textContent = label;
+    button.setAttribute("aria-busy", "true");
+  }
+  function clearButtonBusy(button) {
+    if (!button) return;
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    if (button.dataset.idleText) {
+      button.textContent = button.dataset.idleText;
+      delete button.dataset.idleText;
+    }
+  }
   function typingNow() {
     const active = document.activeElement;
     if (!active) return false;
@@ -3929,11 +4166,17 @@ document.addEventListener("click", function(e) {
   }
   function showPrompt(version) {
     if (!version || String(version) === loadedVersion) return;
-    if (updateState.version && updateState.version !== String(version)) updateState.dismissed = false;
+    if (updateState.version && updateState.version !== String(version)) {
+      updateState.dismissed = false;
+      const oldHint = updateState.overlay ? updateState.overlay.querySelector(".app-update-hint") : null;
+      if (oldHint) oldHint.hidden = true;
+    }
     updateState.version = String(version);
     ensureUi();
     if (updateState.reloading) return;
     if (updateState.dismissed) { updateState.ready.hidden = false; return; }
+    const hint = updateState.overlay.querySelector(".app-update-hint");
+    if (hint) hint.hidden = true;
     updateState.overlay.hidden = false;
     updateState.ready.hidden = true;
     if (!typingNow()) {
@@ -3963,27 +4206,84 @@ document.addEventListener("click", function(e) {
       }
     }
   }
+  function resetUpdateReloadState() {
+    updateState.reloading = false;
+    if (updateState.reloadWatchdog) {
+      window.clearTimeout(updateState.reloadWatchdog);
+      updateState.reloadWatchdog = null;
+    }
+    ensureUi();
+    const overlay = updateState.overlay;
+    const reloadButton = overlay ? overlay.querySelector(".app-update-reload") : null;
+    if (reloadButton) clearButtonBusy(reloadButton);
+    if (updateState.ready) clearButtonBusy(updateState.ready);
+    if (overlay && overlay.hidden) {
+      updateState.dismissed = false;
+      showPrompt(updateState.version);
+    }
+    const hint = overlay ? overlay.querySelector(".app-update-hint") : null;
+    if (hint) hint.hidden = false;
+  }
   function hardReload() {
     if (updateState.reloading) return;
     updateState.reloading = true;
     ensureUi();
-    const reloadButton = updateState.overlay.querySelector(".app-update-reload");
-    if (reloadButton) { reloadButton.disabled = true; reloadButton.textContent = "Reloading…"; }
-    if (updateState.ready) updateState.ready.disabled = true;
-    let reloaded = false;
-    const reload = () => { if (!reloaded) { reloaded = true; window.location.reload(); } };
+    const overlay = updateState.overlay;
+    const reloadButton = overlay.querySelector(".app-update-reload");
+    const hint = overlay.querySelector(".app-update-hint");
+    if (hint) hint.hidden = true;
+    setButtonBusy(reloadButton, RELOADING_LABEL);
+    setButtonBusy(updateState.ready, RELOADING_LABEL);
+    let navigated = false;
+    const navigate = () => {
+      if (navigated) return;
+      navigated = true;
+      let target = window.location.href;
+      try {
+        const next = new URL(window.location.href);
+        next.searchParams.set("_invest_reload", String(Date.now()));
+        target = next.href;
+      } catch (error) {
+        /* fall back to the current URL */
+      }
+      try {
+        window.location.replace(target);
+      } catch (error) {
+        window.location.href = target;
+      }
+    };
     if ("serviceWorker" in navigator) {
-      const targetVersion = updateState.version || loadedVersion;
-      const swUrl = "/sw.js" + (targetVersion ? "?v=" + encodeURIComponent(targetVersion) : "");
-      navigator.serviceWorker.addEventListener("controllerchange", () => setTimeout(reload, 40), { once: true });
-      navigator.serviceWorker.register(swUrl).then((registration) => {
-        activateRegistration(registration);
-        if (typeof registration.update === "function") {
-          return registration.update().then(() => activateRegistration(registration)).catch(() => {});
+      try {
+        const sw = navigator.serviceWorker;
+        if (typeof sw.addEventListener === "function") {
+          sw.addEventListener("controllerchange", () => {
+            if (updateState.reloading) navigate();
+          }, { once: true });
         }
-      }).catch(() => {});
+        const targetVersion = updateState.version || loadedVersion;
+        const swUrl = "/sw.js" + (targetVersion ? "?v=" + encodeURIComponent(targetVersion) : "");
+        sw.register(swUrl, { scope: "/" }).then((registration) => {
+          activateRegistration(registration);
+          if (typeof registration.update === "function") {
+            return registration.update().then(() => activateRegistration(registration)).catch(() => {});
+          }
+        }).catch(() => {
+          /* navigation still works without the background worker update */
+        });
+      } catch (error) {
+        /* navigation still works if service workers are unavailable */
+      }
     }
-    window.setTimeout(reload, 1200);
+    if (updateState.reloadWatchdog) {
+      window.clearTimeout(updateState.reloadWatchdog);
+      updateState.reloadWatchdog = null;
+    }
+    updateState.reloadWatchdog = window.setTimeout(() => {
+      updateState.reloadWatchdog = null;
+      if (!updateState.reloading) return;
+      resetUpdateReloadState();
+    }, UPDATE_RELOAD_WATCHDOG_MS);
+    navigate();
   }
   function checkVersion() {
     if (updateState.checking || updateState.reloading) return;

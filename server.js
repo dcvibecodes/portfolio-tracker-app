@@ -196,7 +196,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS personal_access_tokens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    profile TEXT NOT NULL DEFAULT 'read' CHECK (profile IN ('read','write')),
+    profile TEXT NOT NULL DEFAULT 'read' CHECK (profile IN ('read','write','manage')),
     token_hash TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL,
     last_used_at TEXT,
@@ -217,6 +217,29 @@ try { db.exec("ALTER TABLE holdings ADD COLUMN ticker TEXT DEFAULT '';"); } catc
 try { db.exec("ALTER TABLE holdings ADD COLUMN txn_type TEXT DEFAULT 'buy';"); } catch (e) {}
 try { db.exec("ALTER TABLE holdings ADD COLUMN invested_base REAL;"); } catch (e) {}
 try { db.exec("ALTER TABLE asset_classes ADD COLUMN color TEXT DEFAULT '';"); } catch (e) {}
+
+// Widen token profiles with the opt-in `manage` ledger profile.
+// Existing read/write tokens keep their exact access (no row is rewritten).
+const tokenTableInfo = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'personal_access_tokens'").get();
+if (tokenTableInfo && tokenTableInfo.sql && !/'manage'/.test(tokenTableInfo.sql)) {
+  db.transaction(() => {
+    db.exec(`
+      ALTER TABLE personal_access_tokens RENAME TO personal_access_tokens_legacy;
+      CREATE TABLE personal_access_tokens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        profile TEXT NOT NULL DEFAULT 'read' CHECK (profile IN ('read','write','manage')),
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at TEXT
+      );
+      INSERT INTO personal_access_tokens (id, name, profile, token_hash, created_at, last_used_at, revoked_at)
+        SELECT id, name, profile, token_hash, created_at, last_used_at, revoked_at FROM personal_access_tokens_legacy;
+      DROP TABLE personal_access_tokens_legacy;
+    `);
+  })();
+}
 
 // Seed default settings
 const defaultCurrSetting = db.prepare("SELECT value FROM settings WHERE key = 'default_currency'").get();
@@ -835,14 +858,27 @@ function tokenScopeGate(req, res, next) {
     if (/^\/api\/price\/[^/]+$/.test(pathname)) return next();
     return denyToken(res);
   }
-  if (method === "POST" && pathname === "/api/holdings" && req.token.profile === "write") {
+  const profile = req.token.profile;
+  if (method === "POST" && pathname === "/api/holdings" && (profile === "write" || profile === "manage")) {
     return next();
   }
   // Option A (v4.21.0): write tokens may edit one existing transaction at a
   // time. Numeric id only, so batch-delete, batch-update, rename-asset and
-  // :id/copy can never slip through. DELETE always stays denied for tokens.
-  if (method === "PUT" && /^\/api\/holdings\/\d+$/.test(pathname) && req.token.profile === "write") {
+  // :id/copy can never slip through. DELETE always stays denied for write.
+  if (method === "PUT" && /^\/api\/holdings\/\d+$/.test(pathname) && (profile === "write" || profile === "manage")) {
     return next();
+  }
+  // Opt-in `manage` profile: full single-ledger holding CRUD plus the primary
+  // bulk/copy/rename holding actions. Settings, watchlist, prices, import/export
+  // and token management stay denied. Legacy read/write are not widened.
+  if (profile === "manage") {
+    if (method === "DELETE" && /^\/api\/holdings\/\d+$/.test(pathname)) return next();
+    if (method === "POST" && /^\/api\/holdings\/\d+\/copy$/.test(pathname)) return next();
+    if (method === "POST" && (
+      pathname === "/api/holdings/batch-update" ||
+      pathname === "/api/holdings/batch-delete" ||
+      pathname === "/api/holdings/rename-asset"
+    )) return next();
   }
   return denyToken(res);
 }
@@ -3356,8 +3392,8 @@ app.post("/api/tokens", (req, res) => {
   const tokenName = name === undefined || name === null || String(name).trim() === "" ? "agent" : String(name).trim();
   if (tokenName.length > 80) return res.status(400).json({ error: "Token name must be 80 characters or fewer." });
   const tokenProfile = profile === undefined ? "read" : profile;
-  if (tokenProfile !== "read" && tokenProfile !== "write") {
-    return res.status(400).json({ error: "Profile must be 'read' or 'write'." });
+  if (tokenProfile !== "read" && tokenProfile !== "write" && tokenProfile !== "manage") {
+    return res.status(400).json({ error: "Profile must be 'read', 'write', or 'manage'." });
   }
   const raw = crypto.randomBytes(48).toString("base64url");
   const createdAt = new Date().toISOString();
@@ -3370,9 +3406,27 @@ app.post("/api/tokens/:id/revoke", (req, res) => {
   if (!requireTokenManager(req, res)) return;
   res.setHeader("Cache-Control", "no-store");
   if (!/^\d+$/.test(req.params.id || "")) return res.status(404).json({ error: "Token not found." });
-  const result = db.prepare("UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(new Date().toISOString(), Number(req.params.id));
+  const revokedAt = new Date().toISOString();
+  const result = db.prepare("UPDATE personal_access_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL").run(revokedAt, Number(req.params.id));
   if (result.changes === 0) return res.status(404).json({ error: "Token not found." });
-  res.json({ success: true });
+  res.json({ success: true, revoked_at: revokedAt });
+});
+
+app.delete("/api/tokens/:id", (req, res) => {
+  if (!requireTokenManager(req, res)) return;
+  res.setHeader("Cache-Control", "no-store");
+  if (!/^\d+$/.test(req.params.id || "")) return res.status(404).json({ error: "Token not found." });
+  const id = Number(req.params.id);
+  const row = db.prepare("SELECT id, revoked_at FROM personal_access_tokens WHERE id = ?").get(id);
+  if (!row) return res.status(404).json({ error: "Token not found." });
+  if (!row.revoked_at) return res.status(409).json({ error: "Revoke the token first." });
+  const deleted = db.transaction(() => {
+    const result = db.prepare("DELETE FROM personal_access_tokens WHERE id = ? AND revoked_at IS NOT NULL").run(id);
+    if (result.changes > 0) db.prepare("DELETE FROM idempotency_keys WHERE token_id = ?").run(id);
+    return result.changes;
+  })();
+  if (!deleted) return res.status(404).json({ error: "Token not found." });
+  res.json({ ok: true, id });
 });
 
 // --- EXPORT / IMPORT APIs (fix #5.4) ---

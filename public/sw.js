@@ -35,6 +35,13 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
+// Page-initiated update reload: let the new worker take over immediately.
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
+});
+
 // Fetch: network-only for API, network-first for static assets
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);

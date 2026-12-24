@@ -1,16 +1,27 @@
-# Invest More v5.1.1
+# Invest More v5.2.0
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
+
+## What's New in v5.2.0
+
+- **API token management rewritten** — Settings opens without waiting on the token list; keys load independently with a loading state, stale-response guard, and error + Retry. Existing keys are compact rows with profile badge, last used, inline two-step Revoke/Confirm, and a separate muted revoked group with two-step Delete permanently. Revoke removes access immediately on screen and rolls back on failure; Delete removes the row immediately and restores its position on failure; creating a key adds its row locally. No list refetch per action. `DELETE /api/tokens/:id` permanently deletes only revoked tokens and clears their idempotency keys; revoke returns the server `revoked_at`.
+- **Opt-in manage profile** — `Read + write + delete` adds `DELETE /api/holdings/:id`, copy, batch update/delete and rename-asset to a new explicitly selected `manage` profile. Existing `read` and `write` tokens keep exactly their current access (database migration widens the profile check without rewriting rows).
+- **Update reload hardening** — 5-second reload watchdog restores the prompt/pill with a retry hint if navigation stalls; the floating **Update ready — Reload** pill shows **Reloading…** while retrying; reload uses a cleaned `_invest_reload` cache-busting URL; service worker handles `SKIP_WAITING`. Tests: 32 passing.
 
 ## What's New in v5.1.1
 
 - **Version bump for update-prompt verification** — No visible or functional changes; this release only advances the version so open v5.1.0 pages can detect the newer server version and show the in-app update prompt.
 
-## What's New in v5.1.0
-
-- **In-app update prompt with a real full reload** — App pages expose `<meta name="app-version">` and the public `GET /api/version` endpoint returns the running version with `Cache-Control: no-store`. When the server version differs, an in-app **Invest More updated** dialog offers **Reload now** and **Later** (Escape dismisses) and warns that reloading clears unsent text; it never auto-reloads. Later keeps a persistent **Update ready — Reload** pill. Reload now registers `/sw.js?v=<new version>`, sends `SKIP_WAITING` to a waiting worker, waits briefly for `controllerchange`, then performs a full `location.reload()`.
-- **Detection and service worker** — Version checks run at load, on visibility/focus/pageshow/online, and every 60 seconds. The service worker cache is bumped to `invest-more-v17`; `/api/*` stays network-only and HTML is served with `no-store` so a reload always gets the new page.
-
+## What's New in v5.1.0
+
+
+
+- **In-app update prompt with a real full reload** — App pages expose `<meta name="app-version">` and the public `GET /api/version` endpoint returns the running version with `Cache-Control: no-store`. When the server version differs, an in-app **Invest More updated** dialog offers **Reload now** and **Later** (Escape dismisses) and warns that reloading clears unsent text; it never auto-reloads. Later keeps a persistent **Update ready — Reload** pill. Reload now registers `/sw.js?v=<new version>`, sends `SKIP_WAITING` to a waiting worker, waits briefly for `controllerchange`, then performs a full `location.reload()`.
+
+- **Detection and service worker** — Version checks run at load, on visibility/focus/pageshow/online, and every 60 seconds. The service worker cache is bumped to `invest-more-v17`; `/api/*` stays network-only and HTML is served with `no-store` so a reload always gets the new page.
+
+
+
 ## What's New in v5.0.0
 
 ### Account Sign-In Replaces the PIN Lock
@@ -113,7 +124,8 @@ A token profile is technical capability, not permission: only log transactions t
 
 - `read` (default) — `GET` only: `/api/holdings`, `/api/holdings/:id` (numeric id), `/api/summary`, `/api/allocation`, `/api/breakdown`, `/api/closed-positions`, `/api/capital-gains`, `/api/monthly-investments`, `/api/vintage-returns`, `/api/watchlist`, `/api/settings/asset-classes`, `/api/settings/asset-types`, `/api/settings/brokers`, `/api/settings/tickers`, `/api/settings/currency`, `/api/autocomplete/assets`, `/api/assets/names`, `/api/ticker-for-asset`, `/api/exchange-rate`, `/api/price/:ticker`.
 - `write` — everything in `read`, plus `POST /api/holdings` (single creates) and `PUT /api/holdings/:id` (single-entry edits, numeric id only). Both require an idempotency key.
-- Everything else (`DELETE /api/holdings/:id`, `:id/copy`, batch-update, batch-delete, rename-asset, refresh-prices, all watchlist/settings writes, export, import, `/api/session`, `/api/setup`, `/api/login`, `/api/logout`, `/api/password`, `/api/account/*`, `/api/auth/*`, csrf-token, token management) returns `403` for tokens. Unknown, revoked, or malformed tokens return `401` and never fall through to session auth. Non-`/api` paths are never served to tokens.
+- `manage` — everything in `write`, plus `DELETE /api/holdings/:id`, `POST /api/holdings/:id/copy`, `POST /api/holdings/batch-update`, `POST /api/holdings/batch-delete` and `POST /api/holdings/rename-asset`. Settings, watchlist, prices, import/export, account and token management stay owner-session-only.
+- Everything else (`DELETE`/copy/batch/rename for `read`/`write`, refresh-prices, all watchlist/settings writes, export, import, `/api/session`, `/api/setup`, `/api/login`, `/api/logout`, `/api/password`, `/api/account/*`, `/api/auth/*`, csrf-token, token management) returns `403` for tokens. Unknown, revoked, or malformed tokens return `401` and never fall through to session auth. Non-`/api` paths are never served to tokens.
 
 ### Creating transactions (write tokens)
 

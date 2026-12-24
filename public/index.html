@@ -662,18 +662,19 @@
         </div>
       </section>
 
-      <section class="card">
+      <section class="card" id="api-tokens-card">
         <h2>API Tokens</h2>
-        <p class="settings-desc">Personal access tokens let an external agent you approve read your portfolio and add or correct individual transactions you name, without your browser session. Tokens are bearer secrets — anyone holding one can use it.</p>
-        <div class="settings-add">
+        <p class="settings-desc">Personal access tokens let an approved agent work with your portfolio without your browser session. Treat them like passwords — anyone holding one can use it.</p>
+        <div class="settings-add token-create-row">
           <input type="text" id="settings-token-name" placeholder="Token name (e.g. agent)" maxlength="80" />
           <select id="settings-token-profile" class="settings-select">
             <option value="read">Read only</option>
             <option value="write">Read + write</option>
+            <option value="manage">Read + write + delete</option>
           </select>
           <button id="settings-token-add-btn" class="add-btn">+ Create</button>
         </div>
-        <p id="settings-token-profile-warning" class="settings-desc" style="display:none;">Read + write tokens can add and edit individual transactions in your ledger, but cannot delete, batch-update, batch-delete, copy, rename, or change settings. Only create one for an agent you trust, and only dictate entries you have verified yourself.</p>
+        <p id="settings-token-profile-warning" class="settings-desc" style="display:none;"></p>
         <div id="settings-token-once" style="display:none;">
           <p class="settings-desc">Copy this token now — it is shown once and never again.</p>
           <p id="settings-token-once-text" class="token-once-text"></p>
@@ -683,25 +684,9 @@
           </div>
         </div>
         <p id="settings-token-message" class="form-msg"></p>
-        <div class="token-table-desktop">
-          <div class="table-wrap">
-            <table class="ticker-table token-table">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Profile</th>
-                  <th>Created</th>
-                  <th>Last used</th>
-                  <th class="col-actions">Actions</th>
-                </tr>
-              </thead>
-              <tbody id="settings-tokens-list">
-                <tr><td colspan="5"><div class="skeleton-row"><div class="skeleton skeleton-text" style="flex:1"></div><div class="skeleton skeleton-text" style="width:80px"></div></div></td></tr>
-              </tbody>
-            </table>
-          </div>
+        <div id="settings-tokens-block" class="token-list" aria-live="polite">
+          <p class="token-empty">Loading API tokens…</p>
         </div>
-        <div id="settings-tokens-cards" class="token-cards"></div>
       </section>
 
       <section class="card" id="account-section">
