@@ -4309,3 +4309,258 @@ document.addEventListener("click", function(e) {
 })();
 
 })();
+
+// ===== KEYBOARD SHORTCUTS =====
+// Uses public/shortcuts.js as the single source of truth for matching and for
+// the shortcuts sheet. Runs after the main app IIFE and drives the UI through
+// its existing controls and buttons.
+(function () {
+  "use strict";
+
+  var shortcutState = { returnFocus: null };
+
+  function shortcutItems() {
+    var source = (window.InvestMoreShortcuts && Array.isArray(window.InvestMoreShortcuts.groups))
+      ? window.InvestMoreShortcuts.groups : [];
+    var items = [];
+    source.forEach(function (group) {
+      (group.items || []).forEach(function (item) { if (item && item.match) items.push(item); });
+    });
+    return items;
+  }
+
+  function shortcutMatches(item, event) {
+    var match = item.match;
+    if (!match || match.context) return false;
+    var mod = event.metaKey || event.ctrlKey;
+    if (match.mod) {
+      if (!mod || event.altKey || event.shiftKey) return false;
+    } else {
+      if (mod || event.altKey) return false;
+      if (event.shiftKey && match.key !== "?") return false;
+    }
+    if (match.code && event.code) return event.code === match.code;
+    if (match.key === "Escape") return event.key === "Escape";
+    return String(event.key || "").toLowerCase() === String(match.key || "").toLowerCase();
+  }
+
+  function typingTarget(target) {
+    return target instanceof Element
+      && Boolean(target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]'));
+  }
+
+  function isOpen(id) {
+    var el = document.getElementById(id);
+    return !!(el && el.classList.contains("open"));
+  }
+
+  function anyOverlayOpen() {
+    return !!document.querySelector(".modal-overlay.open, .mobile-form-overlay.open");
+  }
+
+  function shortcutsOpen() {
+    return isOpen("shortcuts-modal");
+  }
+
+  function renderShortcuts() {
+    var list = document.getElementById("shortcuts-list");
+    var source = (window.InvestMoreShortcuts && Array.isArray(window.InvestMoreShortcuts.groups))
+      ? window.InvestMoreShortcuts.groups : [];
+    if (!list) return;
+    var isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
+    list.textContent = "";
+    source.forEach(function (group) {
+      var section = document.createElement("section");
+      section.className = "shortcuts-group";
+      var title = document.createElement("h3");
+      title.className = "shortcuts-group-title";
+      title.textContent = group.title || "";
+      section.appendChild(title);
+      (group.items || []).forEach(function (item) {
+        var row = document.createElement("div");
+        row.className = "shortcuts-row";
+        var keys = document.createElement("kbd");
+        keys.className = "shortcuts-keys";
+        keys.textContent = isMac ? item.mac : item.other;
+        var action = document.createElement("span");
+        action.className = "shortcuts-action";
+        action.textContent = item.action || "";
+        row.appendChild(keys);
+        row.appendChild(action);
+        section.appendChild(row);
+      });
+      list.appendChild(section);
+    });
+  }
+
+  function openShortcuts() {
+    if (shortcutsOpen()) return;
+    shortcutState.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    renderShortcuts();
+    var modal = document.getElementById("shortcuts-modal");
+    if (!modal) return;
+    modal.classList.add("open");
+    document.body.style.overflow = "hidden";
+    var close = document.getElementById("shortcuts-close");
+    if (close) close.focus({ preventScroll: true });
+  }
+
+  function closeShortcuts(restoreFocus) {
+    if (!shortcutsOpen()) return false;
+    var modal = document.getElementById("shortcuts-modal");
+    modal.classList.remove("open");
+    document.body.style.overflow = "";
+    var target = shortcutState.returnFocus;
+    shortcutState.returnFocus = null;
+    if (restoreFocus && target && target.isConnected && typeof target.focus === "function") {
+      target.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  function focusInvestSearch() {
+    var closedActive = document.getElementById("tab-closed").classList.contains("active");
+    var holdingsActive = document.getElementById("tab-holdings").classList.contains("active");
+    if (!closedActive && !holdingsActive) {
+      var holdingsBtn = document.querySelector('.bottom-nav-btn[data-tab="holdings"]');
+      if (holdingsBtn) holdingsBtn.click();
+    }
+    var desktop = document.getElementById(closedActive ? "closed-filter-search" : "filter-search");
+    var mobile = document.getElementById(closedActive ? "closed-mobile-filter-search" : "mobile-filter-search");
+    var visible = function (el) { return !!(el && el.offsetParent !== null); };
+    var target = (visible(desktop) && desktop) || (visible(mobile) && mobile) || desktop || mobile;
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    if (typeof target.select === "function") target.select();
+  }
+
+  function startNewTransaction() {
+    if (!document.getElementById("tab-holdings").classList.contains("active")) {
+      var holdingsBtn = document.querySelector('.bottom-nav-btn[data-tab="holdings"]');
+      if (holdingsBtn) holdingsBtn.click();
+    }
+    var isMobile = window.matchMedia("(max-width: 768px)").matches;
+    if (isMobile) {
+      if (!isOpen("mobile-form-overlay")) {
+        var fab = document.getElementById("mobile-add-fab");
+        if (fab) fab.click();
+      }
+    } else {
+      var content = document.getElementById("new-txn-content");
+      if (content && content.style.display === "none") {
+        var toggle = document.getElementById("new-txn-toggle");
+        if (toggle) toggle.click();
+      }
+    }
+    var name = document.getElementById("add-name");
+    if (name) name.focus({ preventScroll: true });
+  }
+
+  function submitForm(form) {
+    if (!form) return;
+    if (typeof form.requestSubmit === "function") form.requestSubmit();
+    else form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  }
+
+  function saveOpenInvestModal() {
+    if (isOpen("edit-modal")) {
+      submitForm(document.getElementById("edit-form"));
+      return true;
+    }
+    if (isOpen("notes-modal")) {
+      var notesBtn = document.getElementById("notes-save-btn");
+      if (notesBtn && !notesBtn.disabled) notesBtn.click();
+      return true;
+    }
+    if (isOpen("rename-modal")) {
+      var renameBtn = document.getElementById("rename-modal-save");
+      if (renameBtn && !renameBtn.disabled) renameBtn.click();
+      return true;
+    }
+    if (isOpen("watchlist-edit-modal")) {
+      var watchBtn = document.getElementById("watchlist-edit-save");
+      if (watchBtn && !watchBtn.disabled) watchBtn.click();
+      return true;
+    }
+    if (isOpen("mobile-form-overlay")) {
+      submitForm(document.getElementById("add-form"));
+      return true;
+    }
+    var active = document.activeElement;
+    if (active instanceof Element && active.closest("#add-form")) {
+      submitForm(document.getElementById("add-form"));
+      return true;
+    }
+    return false;
+  }
+
+  function clickIfPresent(id) {
+    var el = document.getElementById(id);
+    if (!el) return false;
+    el.click();
+    return true;
+  }
+
+  function closeTopInvestLayer() {
+    if (isOpen("confirm-modal")) return clickIfPresent("confirm-modal-no");
+    if (closeShortcuts(true)) return true;
+    if (isOpen("watchlist-edit-modal")) return clickIfPresent("watchlist-edit-cancel");
+    if (isOpen("rename-modal")) return clickIfPresent("rename-modal-cancel");
+    if (isOpen("notes-modal")) return clickIfPresent("notes-cancel-btn");
+    if (isOpen("edit-modal")) return clickIfPresent("edit-cancel");
+    if (isOpen("mobile-form-overlay")) return clickIfPresent("mobile-form-close");
+    if (isOpen("mobile-filter-overlay")) return clickIfPresent("mobile-filter-close");
+    if (isOpen("closed-mobile-filter-overlay")) return clickIfPresent("closed-mobile-filter-close");
+    return false;
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.defaultPrevented || event.isComposing || event.repeat) return;
+
+    if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key === "Enter") {
+      if (shortcutsOpen()) return;
+      if (anyOverlayOpen() || (document.activeElement instanceof Element && document.activeElement.closest("#add-form"))) {
+        if (saveOpenInvestModal()) event.preventDefault();
+      }
+      return;
+    }
+
+    var items = shortcutItems();
+    var active = document.activeElement;
+    var inField = typingTarget(event.target) || typingTarget(active);
+    for (var i = 0; i < items.length; i += 1) {
+      var item = items[i];
+      if (!shortcutMatches(item, event)) continue;
+      if (inField && !item.match.allowInField) continue;
+      if (anyOverlayOpen() && item.id !== "escape") continue;
+
+      if (item.id === "search") {
+        event.preventDefault();
+        closeShortcuts(false);
+        focusInvestSearch();
+        return;
+      }
+      if (item.id === "shortcuts") {
+        event.preventDefault();
+        openShortcuts();
+        return;
+      }
+      if (item.id === "new-transaction") {
+        event.preventDefault();
+        startNewTransaction();
+        return;
+      }
+      if (item.id === "escape") {
+        if (closeTopInvestLayer()) event.preventDefault();
+        return;
+      }
+    }
+  });
+
+  var closeBtn = document.getElementById("shortcuts-close");
+  if (closeBtn) closeBtn.addEventListener("click", function () { closeShortcuts(true); });
+  var modal = document.getElementById("shortcuts-modal");
+  if (modal) modal.addEventListener("click", function (event) {
+    if (event.target === modal) closeShortcuts(true);
+  });
+})();

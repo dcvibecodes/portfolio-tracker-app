@@ -2,6 +2,13 @@
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
 
+## What's New in v5.3.0
+
+- **Keyboard shortcuts** — press `?` to open a **Keyboard shortcuts** modal using Invest More's existing modal, input and button tokens in both themes and phone width. `Cmd/Ctrl+K` switches to Holdings (or stays on Closed) and focuses the visible search box, desktop or mobile; `N` switches to Holdings and starts a new transaction (opening the mobile bottom sheet on phones); `Esc` now backs out one layer per press across Confirm, shortcuts, Watchlist edit, Rename, Notes, Edit Holding, mobile transaction and mobile filter sheets; `Cmd/Ctrl+Enter` saves the open edit/notes/rename/watchlist modal or transaction form.
+- **One shortcut definition** — added `public/shortcuts.js` as the single source of truth for matching and the sheet. Single-letter keys ignore inputs, textareas, selects and contenteditable fields, respect IME composition, and add no visible phone UI.
+- **Cache busting** — `style.css?v=530`, `shortcuts.js?v=530`, `app.js?v=530`; service worker cache bumped to `invest-more-v18`; `/shortcuts.js` added to the unauthenticated static asset list; version 5.3.0.
+- **Tests** — `npm test`.
+
 ## What's New in v5.2.1
 
 - **Session persistence hardening** — `connect.sid` now includes an explicit `Max-Age` alongside `Expires`, so it is unambiguously a persistent cookie for iOS Home Screen/Safari (matching Scrawl and Relay, which did not report random sign-outs).

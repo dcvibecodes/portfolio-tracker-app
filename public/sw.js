@@ -1,7 +1,8 @@
-const CACHE_NAME = "invest-more-v17";
+const CACHE_NAME = "invest-more-v18";
 const STATIC_ASSETS = [
   "/style.css",
   "/app.js",
+  "/shortcuts.js",
   "/favicon.svg",
   "/favicon-32x32.png",
   "/favicon-16x16.png",

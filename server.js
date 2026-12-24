@@ -962,6 +962,7 @@ function authMiddleware(req, res, next) {
     "/sw.js",
     "/style.css",
     "/app.js",
+    "/shortcuts.js",
     "/favicon.svg",
     "/favicon-32.png",
     "/favicon-16.png",
