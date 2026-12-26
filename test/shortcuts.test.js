@@ -27,9 +27,9 @@ test("Invest More serves shortcuts.js, includes the hidden sheet, and drives han
   const css = read("public/style.css");
   const server = read("server.js");
 
-  assert.ok(html.includes('/shortcuts.js?v=530'));
-  assert.ok(html.includes('/style.css?v=530'));
-  assert.ok(html.includes('/app.js?v=530'));
+  assert.ok(html.includes('/shortcuts.js?v=531'));
+  assert.ok(html.includes('/style.css?v=531'));
+  assert.ok(html.includes('/app.js?v=531'));
   assert.ok(html.includes('id="shortcuts-modal"'));
   assert.ok(html.includes('id="shortcuts-list"'));
   assert.ok(server.includes('"/shortcuts.js"'));

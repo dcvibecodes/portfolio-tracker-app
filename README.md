@@ -1,6 +1,11 @@
-# Invest More v5.2.1
+# Invest More v5.3.1
 
 Self-hosted investment portfolio tracker for any asset class, currency, and broker. Part of a unified suite with Spend Less.
+
+## What's New in v5.3.1
+
+- **Update prompt dismisses reliably offline** — Later/Dismiss now cancels any in-flight reload attempt and its 5s watchdog, stores the dismissed version in sessionStorage, hides the dialog and keeps the floating **Update ready — Reload** pill; same-version focus/visibility/online checks never resurrect the dialog. Offline **Reload now** shows an inline offline note instead of spinning/navigating; the watchdog restores buttons/retry hint only while the dialog is still open and never reopens a dismissed modal. Cache busting: `style.css?v=531`, `shortcuts.js?v=531`, `app.js?v=531`; service worker `invest-more-v19`; version 5.3.1.
+- **Tests** — `npm test`.
 
 ## What's New in v5.3.0
 

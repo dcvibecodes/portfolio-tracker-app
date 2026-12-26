@@ -4101,6 +4101,19 @@ document.addEventListener("click", function(e) {
 (function initAppUpdatePrompt() {
   const UPDATE_RELOAD_WATCHDOG_MS = 5000;
   const RELOADING_LABEL = "Reloading…";
+  const UPDATE_DISMISS_KEY = "invest-update-dismissed-version";
+  const UPDATE_TIMEOUT_HINT_TEXT = "Reload is taking too long. Tap Reload now again, or close and reopen Invest More.";
+  const UPDATE_OFFLINE_HINT_TEXT = "You’re offline. Keep using Invest More and dismiss this if you want — Reload now will work when you’re back online.";
+  function readDismissedVersion() {
+    try { return window.sessionStorage ? String(window.sessionStorage.getItem(UPDATE_DISMISS_KEY) || "") : ""; } catch (error) { return ""; }
+  }
+  function writeDismissedVersion(version) {
+    try {
+      if (!window.sessionStorage) return;
+      if (version) window.sessionStorage.setItem(UPDATE_DISMISS_KEY, String(version));
+      else window.sessionStorage.removeItem(UPDATE_DISMISS_KEY);
+    } catch (error) { /* private mode: in-memory dismissal still applies */ }
+  }
   function clearReloadParamFromUrl() {
     try {
       const url = new URL(window.location.href);
@@ -4118,7 +4131,8 @@ document.addEventListener("click", function(e) {
   const meta = document.querySelector('meta[name="app-version"]');
   const loadedVersion = meta ? String(meta.getAttribute("content") || "").trim() : "";
   if (!loadedVersion) return;
-  const updateState = { version: "", dismissed: false, checking: false, reloading: false, overlay: null, ready: null, reloadWatchdog: null };
+  const updateState = { version: "", dismissedVersion: readDismissedVersion(), dismissed: false, checking: false, reloading: false, overlay: null, ready: null, reloadWatchdog: null };
+  if (updateState.dismissedVersion === loadedVersion) { updateState.dismissedVersion = ""; writeDismissedVersion(""); }
   function ensureUi() {
     if (updateState.overlay) return;
     const overlay = document.createElement("div");
@@ -4127,7 +4141,7 @@ document.addEventListener("click", function(e) {
     overlay.innerHTML = '<div class="app-update-card" role="alertdialog" aria-modal="true" aria-labelledby="app-update-title" aria-describedby="app-update-desc">' +
       '<h2 id="app-update-title">Invest More updated</h2>' +
       '<p id="app-update-desc">A new version is ready. Reload to get the latest features and fixes. If you are typing unsaved text, finish it first — reloading clears it.</p>' +
-      '<p class="app-update-hint" hidden>Reload is taking too long. Tap Reload now again, or close and reopen Invest More.</p>' +
+      '<p class="app-update-hint" hidden>' + UPDATE_TIMEOUT_HINT_TEXT + '</p>' +
       '<div class="app-update-actions"><button type="button" class="app-update-later">Later</button><button type="button" class="app-update-reload">Reload now</button></div></div>';
     document.body.appendChild(overlay);
     const ready = document.createElement("button");
@@ -4168,15 +4182,20 @@ document.addEventListener("click", function(e) {
     if (!version || String(version) === loadedVersion) return;
     if (updateState.version && updateState.version !== String(version)) {
       updateState.dismissed = false;
-      const oldHint = updateState.overlay ? updateState.overlay.querySelector(".app-update-hint") : null;
-      if (oldHint) oldHint.hidden = true;
+      updateState.dismissedVersion = "";
+      writeDismissedVersion("");
     }
     updateState.version = String(version);
     ensureUi();
     if (updateState.reloading) return;
-    if (updateState.dismissed) { updateState.ready.hidden = false; return; }
+    if (updateState.dismissedVersion === updateState.version) updateState.dismissed = true;
+    if (updateState.dismissed) {
+      updateState.overlay.hidden = true;
+      updateState.ready.hidden = false;
+      return;
+    }
     const hint = updateState.overlay.querySelector(".app-update-hint");
-    if (hint) hint.hidden = true;
+    if (hint) { hint.textContent = UPDATE_TIMEOUT_HINT_TEXT; hint.hidden = true; }
     updateState.overlay.hidden = false;
     updateState.ready.hidden = true;
     if (!typingNow()) {
@@ -4184,10 +4203,31 @@ document.addEventListener("click", function(e) {
       if (button) button.focus({ preventScroll: true });
     }
   }
+  function restoreButtons() {
+    ensureUi();
+    const overlay = updateState.overlay;
+    const reloadButton = overlay ? overlay.querySelector(".app-update-reload") : null;
+    if (reloadButton) clearButtonBusy(reloadButton);
+    if (updateState.ready) clearButtonBusy(updateState.ready);
+  }
+  function cancelReloadAttempt() {
+    updateState.reloading = false;
+    if (updateState.reloadWatchdog) {
+      window.clearTimeout(updateState.reloadWatchdog);
+      updateState.reloadWatchdog = null;
+    }
+    clearReloadParamFromUrl();
+    restoreButtons();
+  }
   function dismissPrompt() {
     if (!updateState.overlay || updateState.overlay.hidden) return;
+    cancelReloadAttempt();
     updateState.dismissed = true;
+    updateState.dismissedVersion = updateState.version ? String(updateState.version) : "";
+    writeDismissedVersion(updateState.dismissedVersion);
     updateState.overlay.hidden = true;
+    const hint = updateState.overlay.querySelector(".app-update-hint");
+    if (hint) hint.hidden = true;
     updateState.ready.hidden = false;
   }
   function activateRegistration(registration) {
@@ -4207,30 +4247,47 @@ document.addEventListener("click", function(e) {
     }
   }
   function resetUpdateReloadState() {
-    updateState.reloading = false;
-    if (updateState.reloadWatchdog) {
-      window.clearTimeout(updateState.reloadWatchdog);
-      updateState.reloadWatchdog = null;
-    }
+    cancelReloadAttempt();
     ensureUi();
     const overlay = updateState.overlay;
-    const reloadButton = overlay ? overlay.querySelector(".app-update-reload") : null;
-    if (reloadButton) clearButtonBusy(reloadButton);
-    if (updateState.ready) clearButtonBusy(updateState.ready);
-    if (overlay && overlay.hidden) {
-      updateState.dismissed = false;
-      showPrompt(updateState.version);
-    }
     const hint = overlay ? overlay.querySelector(".app-update-hint") : null;
-    if (hint) hint.hidden = false;
+    if (updateState.dismissed || (updateState.version && updateState.dismissedVersion === updateState.version)) {
+      if (overlay) overlay.hidden = true;
+      if (!updateState.dismissed && updateState.version && updateState.dismissedVersion === updateState.version) updateState.dismissed = true;
+      if (updateState.ready) updateState.ready.hidden = false;
+      if (hint) hint.hidden = true;
+      return;
+    }
+    if (overlay) overlay.hidden = false;
+    if (hint) { hint.textContent = UPDATE_TIMEOUT_HINT_TEXT; hint.hidden = false; }
   }
   function hardReload() {
     if (updateState.reloading) return;
-    updateState.reloading = true;
     ensureUi();
     const overlay = updateState.overlay;
+    const hint = overlay ? overlay.querySelector(".app-update-hint") : null;
+    if (navigator.onLine === false) {
+      if (overlay && !overlay.hidden) {
+        if (hint) { hint.textContent = UPDATE_OFFLINE_HINT_TEXT; hint.hidden = false; }
+      } else if (updateState.ready) {
+        const ready = updateState.ready;
+        if (!ready.dataset.idleLabel) ready.dataset.idleLabel = ready.textContent;
+        ready.textContent = "Offline — try again when online";
+        if (ready._relayOfflineTimer) window.clearTimeout(ready._relayOfflineTimer);
+        ready._relayOfflineTimer = window.setTimeout(() => {
+          ready._relayOfflineTimer = null;
+          if (ready.textContent === "Offline — try again when online") ready.textContent = ready.dataset.idleLabel || "Update ready — Reload";
+        }, 2600);
+      }
+      return;
+    }
+    updateState.reloading = true;
+    if (updateState.ready && updateState.ready._relayOfflineTimer) {
+      window.clearTimeout(updateState.ready._relayOfflineTimer);
+      updateState.ready._relayOfflineTimer = null;
+      if (updateState.ready.textContent === "Offline — try again when online") updateState.ready.textContent = updateState.ready.dataset.idleLabel || "Update ready — Reload";
+    }
     const reloadButton = overlay.querySelector(".app-update-reload");
-    const hint = overlay.querySelector(".app-update-hint");
     if (hint) hint.hidden = true;
     setButtonBusy(reloadButton, RELOADING_LABEL);
     setButtonBusy(updateState.ready, RELOADING_LABEL);
@@ -4303,7 +4360,18 @@ document.addEventListener("click", function(e) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) checkVersion(); });
   window.addEventListener("focus", checkVersion);
   window.addEventListener("pageshow", checkVersion);
-  window.addEventListener("online", checkVersion);
+  window.addEventListener("online", () => {
+    ensureUi();
+    const hint = updateState.overlay ? updateState.overlay.querySelector(".app-update-hint") : null;
+    if (hint && hint.textContent === UPDATE_OFFLINE_HINT_TEXT) hint.hidden = true;
+    checkVersion();
+  });
+  window.addEventListener("offline", () => {
+    ensureUi();
+    const modal = updateState.overlay;
+    const hint = modal ? modal.querySelector(".app-update-hint") : null;
+    if (modal && !modal.hidden && hint) { hint.textContent = UPDATE_OFFLINE_HINT_TEXT; hint.hidden = false; }
+  });
   window.setInterval(() => { if (!document.hidden && !updateState.reloading) checkVersion(); }, 60000);
   checkVersion();
 })();

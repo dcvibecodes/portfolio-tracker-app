@@ -107,20 +107,33 @@ test("update prompt: 5s watchdog, Reloading feedback, cache-busted replace, SW u
   assert.match(block, /<h2 id="app-update-title">Invest More updated<\/h2>/);
   assert.match(block, /A new version is ready\. Reload to get the latest features and fixes\. If you are typing unsaved text, finish it first — reloading clears it\./);
   assert.match(block, /class="app-update-later">Later<\/button><button type="button" class="app-update-reload">Reload now<\/button>/);
-  assert.match(block, /class="app-update-hint" hidden>Reload is taking too long\. Tap Reload now again, or close and reopen Invest More\.<\/p>/);
+  assert.match(block, /const UPDATE_TIMEOUT_HINT_TEXT = "Reload is taking too long\. Tap Reload now again, or close and reopen Invest More\.";/);
+  assert.match(block, /'<p class="app-update-hint" hidden>' \+ UPDATE_TIMEOUT_HINT_TEXT \+ '<\/p>'/);
+  assert.match(block, /const UPDATE_DISMISS_KEY = "invest-update-dismissed-version";/);
+  assert.match(block, /const UPDATE_OFFLINE_HINT_TEXT =/);
   assert.match(block, /event\.key === "Escape"[\s\S]*dismissPrompt\(\);/);
   assert.match(block, /if \(!typingNow\(\)\)[\s\S]*button\.focus\(\{ preventScroll: true \}\);/);
 
   const reset = sliceBetween(block, "function resetUpdateReloadState()", "function hardReload()");
-  assert.match(reset, /updateState\.reloading = false;/);
-  assert.match(reset, /window\.clearTimeout\(updateState\.reloadWatchdog\)/);
-  assert.match(reset, /clearButtonBusy\(reloadButton\);/);
-  assert.match(reset, /clearButtonBusy\(updateState\.ready\);/);
-  assert.match(reset, /updateState\.dismissed = false;\s*showPrompt\(updateState\.version\);/);
-  assert.match(reset, /if \(hint\) hint\.hidden = false;/);
+  assert.match(reset, /cancelReloadAttempt\(\);/);
+  assert.match(reset, /updateState\.dismissed \|\| \(updateState\.version && updateState\.dismissedVersion === updateState\.version\)/);
+  assert.doesNotMatch(reset, /showPrompt\(/, "watchdog never resurrects a dismissed modal");
+  const cancel = sliceBetween(block, "function cancelReloadAttempt()", "function dismissPrompt()");
+  assert.match(cancel, /updateState\.reloading = false;/);
+  assert.match(cancel, /window\.clearTimeout\(updateState\.reloadWatchdog\)/);
+  assert.match(cancel, /clearReloadParamFromUrl\(\);/);
+  assert.match(cancel, /restoreButtons\(\);/);
+  const dismiss = sliceBetween(block, "function dismissPrompt()", "function activateRegistration");
+  assert.match(dismiss, /cancelReloadAttempt\(\);/);
+  assert.match(dismiss, /writeDismissedVersion\(updateState\.dismissedVersion\);/);
+  assert.match(dismiss, /updateState\.overlay\.hidden = true;/);
+  assert.match(dismiss, /updateState\.ready\.hidden = false;/);
 
   const hardReload = sliceBetween(block, "function hardReload()", "function checkVersion()");
   assert.match(hardReload, /if \(updateState\.reloading\) return;/);
+  assert.match(hardReload, /if \(navigator\.onLine === false\)/);
+  assert.match(hardReload, /UPDATE_OFFLINE_HINT_TEXT/);
+  assert.match(hardReload, /Offline — try again when online/);
   assert.match(hardReload, /setButtonBusy\(reloadButton, RELOADING_LABEL\);/);
   assert.match(hardReload, /setButtonBusy\(updateState\.ready, RELOADING_LABEL\);/);
   assert.match(hardReload, /next\.searchParams\.set\("_invest_reload", String\(Date\.now\(\)\)\);/);
@@ -134,6 +147,9 @@ test("update prompt: 5s watchdog, Reloading feedback, cache-busted replace, SW u
   assert.match(hardReload, /\}, UPDATE_RELOAD_WATCHDOG_MS\);/);
   assert.doesNotMatch(hardReload, /location\.reload\s*\(/, "no plain reload that can be served stale");
 
+  const show = sliceBetween(block, "function showPrompt(version)", "function restoreButtons()");
+  assert.match(show, /if \(updateState\.dismissedVersion === updateState\.version\) updateState\.dismissed = true;/);
+  assert.match(show, /if \(updateState\.dismissed\) \{\s*updateState\.overlay\.hidden = true;\s*updateState\.ready\.hidden = false;\s*return;\s*\}/s);
   const activate = sliceBetween(block, "function activateRegistration(registration)", "function resetUpdateReloadState()");
   assert.match(activate, /worker\.postMessage\(\{ type: "SKIP_WAITING" \}\)/);
 
